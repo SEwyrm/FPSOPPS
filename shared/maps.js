@@ -19,6 +19,95 @@ export function border(half, cx = 0, cz = 0, h = 5, t = 1, c = 0x4b5058) {
   ];
 }
 
+// Map "Maison" : grande maison sombre, pièces et couloirs générés de façon déterministe
+// (le serveur et le navigateur calculent exactement le même plan).
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+function makeHouseMap() {
+  const N = 8, C = 10, H = (N * C) / 2;      // 80 m x 80 m : grille de 8 x 8 pièces de 10 m
+  const WALL_H = 3.2, WALL_T = 0.4, DOOR = 1.6;
+  const rand = rng(20261226);
+  const wallC = 0x2b2622, furnC = 0x3a2e24;
+  const boxes = border(H, 0, 0, WALL_H, 1, wallC);
+  const spawnCells = [[0, 0], [N - 1, N - 1], [0, N - 1], [N - 1, 0]];
+  const isSpawn = (i, j) => spawnCells.some(([a, b]) => a === i && b === j);
+
+  // Cloison : along "x" (mur horizontal) ou along "z" (mur vertical), avec parfois une porte
+  function partition(cx, cz, alongX) {
+    if (rand() < 0.4) return;                      // ouverture libre
+    const full = rand() < 0.5;
+    if (full) {
+      boxes.push({ p: [cx, WALL_H / 2, cz], s: alongX ? [C, WALL_H, WALL_T] : [WALL_T, WALL_H, C], c: wallC });
+    } else {
+      const half = (C - DOOR) / 2, off = (C + DOOR) / 4;
+      for (const sgn of [-1, 1]) {
+        boxes.push({
+          p: alongX ? [cx + sgn * off, WALL_H / 2, cz] : [cx, WALL_H / 2, cz + sgn * off],
+          s: alongX ? [half, WALL_H, WALL_T] : [WALL_T, WALL_H, half],
+          c: wallC,
+        });
+      }
+    }
+  }
+  // Murs intérieurs : lignes verticales (x) et horizontales (z), sauf le contour déjà posé
+  for (let i = 1; i < N; i++) for (let j = 0; j < N; j++) partition(-H + i * C, -H + j * C + C / 2, false);
+  for (let i = 1; i < N; i++) for (let j = 0; j < N; j++) partition(-H + j * C + C / 2, -H + i * C, true);
+
+  // Meubles dans les pièces (jamais dans les pièces de départ)
+  const cellCenter = (i, j) => [-H + i * C + C / 2, -H + j * C + C / 2];
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    if (isSpawn(i, j) || rand() < 0.4) continue;
+    const w = 1 + rand() * 2, d = 1 + rand() * 1.5, h = 0.7 + rand() * 1.2;
+    const [cx, cz] = cellCenter(i, j);
+    const reach = (C - Math.max(w, d) - 1.6) / 2;
+    const x = cx + (rand() * 2 - 1) * reach, z = cz + (rand() * 2 - 1) * reach;
+    boxes.push({ p: [x, h / 2, z], s: [w, h, d], c: furnC });
+  }
+
+  // Points de départ : coins de la maison
+  const spawns = spawnCells.map(([i, j]) => { const [x, z] = cellCenter(i, j); return [x, 0, z]; });
+
+  // Armes cachées : coins de pièces libres
+  const inside = (x, z) => boxes.some((b) => Math.abs(x - b.p[0]) < b.s[0] / 2 + 0.5
+    && Math.abs(z - b.p[2]) < b.s[2] / 2 + 0.5);
+  const kinds = ['smg', 'shotgun', 'sniper', 'smg', 'shotgun'];
+  const weapons = [];
+  let guard = 0;
+  while (weapons.length < kinds.length && guard++ < 500) {
+    const i = Math.floor(rand() * N), j = Math.floor(rand() * N);
+    if (isSpawn(i, j)) continue;
+    const x = -H + i * C + 1.2 + rand() * 1.5, z = -H + j * C + 1.2 + rand() * 1.5;
+    if (inside(x, z)) continue;
+    weapons.push({ id: `maison-${weapons.length + 1}`, pos: [x, 0, z], weapon: kinds[weapons.length] });
+  }
+
+  // Quelques lampes éparses : seules sources de lumière, la maison reste sombre
+  const lamps = [];
+  for (let i = 0; i < N; i += 3) for (let j = 0; j < N; j += 3) {
+    const [x, z] = cellCenter(i + 1 < N ? i + 1 : i, j + 1 < N ? j + 1 : j);
+    lamps.push([x, WALL_H - 0.4, z]);
+  }
+
+  return {
+    id: 'maison',
+    name: 'Maison (sombre)',
+    bg: 0x050607,
+    floor: 0x1f1812,
+    size: H * 2,
+    fog: [14, 48],
+    ambient: 0.12,
+    sun: 0,
+    lamps,
+    ceiling: WALL_H,
+    boxes,
+    spawns,
+    weapons,
+  };
+}
+
 export const MAPS = [
   {
     id: 'usine',
@@ -132,6 +221,8 @@ export const MAPS = [
     ]
   }
 ];
+
+MAPS.push(makeHouseMap());
 
 // Goulag : petite arène 1 contre 1, loin des cartes (coordonnées absolues)
 export const GULAG = {

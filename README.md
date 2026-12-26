@@ -2,7 +2,7 @@
 
 FPS multijoueur jouable à **2 dans le navigateur**, avec un style inspiré de Warzone :
 
-- **3 manches**, chacune sur une map différente, de **3 minutes**.
+- **3 manches** de **3 minutes**, sur 3 maps tirées au sort parmi 4 (usine, village, bunker et **la maison sombre** : grand plan de pièces et de couloirs, éclairé seulement par quelques lampes).
 - **Armes cachées** dans la map : pistolet de départ, puis SMG, fusil à pompe ou sniper à ramasser (touche **E**).
 - **Goulag** : quand tu te fais éliminer, tu es envoyé avec ton tueur dans une petite arène 1 contre 1. Le gagnant revient sur la carte.
 - **Tableau final** à la fin des 3 manches, avec le vainqueur.

@@ -20,7 +20,7 @@ const MAX_MOVE_SPEED = 10.5;    // vitesse maximale serveur (sprint inclus)
 const MAX_COORD = 34;
 const shotTimes = new Map();
 const MAX_PLAYERS = 2;
-const ROUNDS = MAPS.length;      // une map par manche
+const ROUNDS = 3;                // 3 manches, maps tirées au sort parmi toutes les maps
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 const MIME = {
@@ -103,6 +103,7 @@ function createRoom() {
     phase: 'lobby',        // lobby | round | between | end
     round: 0,
     mapIdx: 0,
+    mapOrder: [],          // maps tirées au sort pour la partie
     weapons: new Map(),    // id arme -> disponible ?
     gulag: null,           // { a, b, timer }
     timers: new Set(),
@@ -182,12 +183,13 @@ function handleReady(room, p) {
 function startMatch(room) {
   for (const p of room.players.values()) { p.kills = 0; p.gulagWins = 0; }
   room.round = 0;
+  room.mapOrder = shuffle(MAPS.map((_, i) => i)).slice(0, ROUNDS);
   startRound(room);
 }
 
 function startRound(room) {
   room.round++;
-  room.mapIdx = room.round - 1;
+  room.mapIdx = room.mapOrder[room.round - 1];
   room.phase = 'round';
   room.gulag = null;
   const map = MAPS[room.mapIdx];

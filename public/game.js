@@ -116,7 +116,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1000);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.0));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.0);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.1);
 sun.position.set(20, 40, 10);
 scene.add(sun);
@@ -158,9 +159,22 @@ function buildMap(idx) {
     mapGroup.traverse((o) => { if (o.material) o.material.dispose(); });
   }
   mapGroup = new THREE.Group();
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), new THREE.MeshStandardMaterial({ color: map.floor, roughness: 1 }));
+  const size = map.size || 64;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: map.floor, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2;
   mapGroup.add(floor);
+  if (map.ceiling) {
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x17120e, roughness: 1, side: THREE.DoubleSide }));
+    roof.rotation.x = Math.PI / 2;
+    roof.position.y = map.ceiling;
+    mapGroup.add(roof);
+  }
+  // Lampes d'ambiance : seules sources de lumière dans la maison
+  for (const [x, y, z] of map.lamps || []) {
+    const l = new THREE.PointLight(0xffc27a, 9, 14, 1.6);
+    l.position.set(x, y, z);
+    mapGroup.add(l);
+  }
   map.boxes.forEach((b) => addBox(mapGroup, b));
 
   // Décor architectural spécifique : complexe de bureaux CELLULE9A.
@@ -267,8 +281,12 @@ function setMode(g) {
   } else {
     const map = MAPS[builtMapIdx];
     scene.background = new THREE.Color(map.bg);
-    scene.fog = new THREE.Fog(map.bg, 35, 130);
+    scene.fog = new THREE.Fog(map.bg, ...(map.fog || [35, 130]));
   }
+  // Éclairage : sombre dans la maison, normal ailleurs
+  const dark = !g && builtMapIdx >= 0 && MAPS[builtMapIdx].ambient !== undefined;
+  hemi.intensity = dark ? MAPS[builtMapIdx].ambient : 1.0;
+  sun.intensity = dark ? (MAPS[builtMapIdx].sun || 0) : 1.1;
 }
 
 function refreshSpots() {
