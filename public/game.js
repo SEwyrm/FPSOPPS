@@ -37,7 +37,7 @@ const remotes = new Map();
 const spotMeshes = new Map();
 
 const me = {
-  pos: [0, 0, 0], vy: 0, yaw: 0, pitch: 0, hp: 100, alive: true, onGround: false,
+  pos: [0, 0, 0], vy: 0, yaw: 0, pitch: 0, hp: 100, alive: true, onGround: false, moving: false,
   slots: [null, null], active: 0, reloadSlot: null, reloadEnd: 0, lastShot: 0, wantFire: false, hurt: 0,
 };
 
@@ -111,14 +111,16 @@ const nameOf = (id) => (lobbyPlayers.find((p) => p.id === id) || {}).name || '?'
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touchMode, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, touchMode ? 1.25 : 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1000);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.0);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.7);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(20, 40, 10);
 scene.add(sun);
 window.addEventListener('resize', () => {
@@ -171,7 +173,7 @@ function buildMap(idx) {
   }
   // Lampes d'ambiance : seules sources de lumière dans la maison
   for (const [x, y, z] of map.lamps || []) {
-    const l = new THREE.PointLight(0xffc27a, 9, 14, 1.6);
+    const l = new THREE.PointLight(0xffc27a, 22, 24, 1.3);
     l.position.set(x, y, z);
     mapGroup.add(l);
   }
@@ -285,9 +287,15 @@ function setMode(g) {
   }
   // Éclairage : sombre dans la maison, normal ailleurs
   const dark = !g && builtMapIdx >= 0 && MAPS[builtMapIdx].ambient !== undefined;
-  hemi.intensity = dark ? MAPS[builtMapIdx].ambient : 1.0;
-  sun.intensity = dark ? (MAPS[builtMapIdx].sun || 0) : 1.1;
+  hemi.intensity = dark ? MAPS[builtMapIdx].ambient : 1.7;
+  sun.intensity = dark ? (MAPS[builtMapIdx].sun || 0) : 1.6;
 }
+
+function renderScoreboard() {
+  const rows = lobbyPlayers.map((p) => `<tr><td>${esc(p.name)}${p.id === myId ? ' (toi)' : ''}</td><td>${p.id === myId ? myKills : oppKills}</td><td>${p.gulagWins}</td></tr>`).join('');
+  $('scoreboard').innerHTML = `<h3>Scores · Manche ${roundInfoText()}</h3><table><tr><th>Joueur</th><th>Éliminations</th><th>Duels gagnés</th></tr>${rows}</table>`;
+}
+const roundInfoText = () => $('round').textContent.replace('Manche ', '');
 
 function refreshSpots() {
   for (const [id, mesh] of spotMeshes) mesh.visible = !!available.get(id);
@@ -316,15 +324,54 @@ function remoteBox(r) {
 // Arme en main (vue première personne)
 const gunRoot = new THREE.Group();
 camera.add(gunRoot);
+const GUN_TIP = { pistol: -0.33, smg: -0.6, shotgun: -0.96, sniper: -1.0 };
+const muzzle = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.3, 0.3),
+  new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
+);
+const gunLight = new THREE.PointLight(0xfff2dd, 1.4, 2.5, 1.5);
+gunLight.position.set(0.25, 0.1, -0.3);
+camera.add(gunLight);
 function buildGun(weapon) {
   while (gunRoot.children.length) gunRoot.remove(gunRoot.children[0]);
-  const d = GUN_SIZE[weapon];
-  const m = new THREE.Mesh(
-    new THREE.BoxGeometry(d[0], d[1], d[2]),
-    new THREE.MeshStandardMaterial({ color: WEAPONS[weapon].color, metalness: 0.4, roughness: 0.5 }),
-  );
-  m.position.z = -d[2] / 2;
-  gunRoot.add(m);
+  const mat = (c, r = 0.45, m = 0.5) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
+  const polymer = mat(0x2a2e33, 0.7, 0.1), steel = mat(0xa7aeb6, 0.3, 0.9), wood = mat(0x6a4426, 0.75, 0.05);
+  const accent = mat(WEAPONS[weapon].color, 0.4, 0.4), dark = mat(0x111418, 0.2, 0.8);
+  const P = (sx, sy, sz, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); gunRoot.add(o); return o; };
+  const C = (r, len, x, y, z, m) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); gunRoot.add(o); return o; };
+  switch (weapon) {
+    case 'pistol':
+      P(0.075, 0.1, 0.3, 0, 0, -0.16, polymer);
+      P(0.07, 0.05, 0.28, 0, 0.06, -0.17, steel);
+      P(0.065, 0.17, 0.08, 0, -0.12, -0.06, polymer);
+      P(0.05, 0.06, 0.02, 0, -0.1, 0.0, accent);
+      P(0.02, 0.03, 0.02, 0, 0.1, -0.02, steel);
+      break;
+    case 'smg':
+      P(0.085, 0.13, 0.42, 0, 0, -0.24, polymer);
+      C(0.025, 0.28, 0, 0.02, -0.5, steel);
+      P(0.035, 0.05, 0.07, 0, 0.09, -0.05, steel);
+      P(0.06, 0.2, 0.09, 0, -0.18, -0.22, accent);
+      P(0.06, 0.16, 0.08, 0, -0.14, -0.04, polymer);
+      P(0.06, 0.1, 0.2, 0, -0.01, 0.12, wood);
+      break;
+    case 'shotgun':
+      P(0.09, 0.12, 0.6, 0, 0, -0.32, polymer);
+      C(0.035, 0.55, 0, 0.03, -0.68, steel);
+      P(0.1, 0.08, 0.2, 0, -0.06, -0.52, wood);
+      P(0.07, 0.14, 0.3, 0, -0.02, 0.1, wood);
+      P(0.065, 0.16, 0.08, 0, -0.14, -0.1, polymer);
+      break;
+    case 'sniper':
+      P(0.08, 0.12, 0.8, 0, 0, -0.4, polymer);
+      C(0.03, 0.5, 0, 0.02, -0.75, steel);
+      C(0.045, 0.3, 0, 0.11, -0.3, dark);
+      P(0.07, 0.14, 0.35, 0, -0.01, 0.2, wood);
+      P(0.06, 0.16, 0.08, 0, -0.14, -0.08, polymer);
+      break;
+  }
+  gunRoot.add(muzzle);
+  muzzle.position.set(0, 0.02, GUN_TIP[weapon]);
 }
 
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8 });
@@ -548,6 +595,7 @@ function updateLocal(dt, now) {
       mx /= len;
       mz /= len;
     }
+    me.moving = !!(f || s) && me.onGround;
     const speed = (keys.ShiftLeft || keys.ShiftRight) ? 8.5 : 5.5;
     moveH(me.pos, mx * speed * dt, mz * speed * dt, activeBoxes);
     if (keys.Space && me.onGround) me.vy = JUMP;
@@ -576,9 +624,13 @@ function updateView(dt) {
   camera.position.set(me.pos[0], me.pos[1] + EYE, me.pos[2]);
   camera.rotation.set(me.pitch, me.yaw, 0);
   gunKick = Math.max(0, gunKick - dt * 0.8);
-  gunRoot.position.set(GUN_POS[0], GUN_POS[1] - gunKick * 0.35, GUN_POS[2] + gunKick);
+  const t = performance.now() / 1000, bob = me.moving ? 1 : 0;
+  gunRoot.position.set(GUN_POS[0] + Math.cos(t * 9) * 0.004 * bob, GUN_POS[1] - gunKick * 0.35 + Math.sin(t * 9) * 0.006 * bob, GUN_POS[2] + gunKick);
   gunRoot.rotation.x = -gunKick * 2.4;
-  muzzleLight.intensity = performance.now() < muzzleUntil ? 3.2 : 0;
+  const flashing = performance.now() < muzzleUntil;
+  muzzleLight.intensity = flashing ? 3.2 : 0;
+  muzzle.material.opacity = flashing ? 0.95 : 0;
+  muzzle.rotation.z = flashing ? Math.random() * 6.28 : 0;
   me.hurt = Math.max(0, me.hurt - dt * 1.5);
   $('hurt').style.opacity = me.hurt;
 }
@@ -591,9 +643,10 @@ function updateHud(now) {
   $('score').textContent = `Toi ${myKills} – ${oppKills} Adv.`;
   $('hp').style.width = `${Math.max(0, me.hp)}%`;
   const slot = me.slots[me.active];
-  $('weapon').textContent = !slot ? ''
-    : me.reloadSlot !== null ? `${WEAPONS[slot.weapon].name} — rechargement…`
-      : `${WEAPONS[slot.weapon].name}   ${slot.mag} / ${slot.res}`;
+  $('wname').textContent = slot ? (me.reloadSlot !== null ? `${WEAPONS[slot.weapon].name} · recharge` : WEAPONS[slot.weapon].name) : '';
+  $('mag').textContent = slot ? (me.reloadSlot !== null ? '…' : slot.mag) : '';
+  $('res').textContent = slot ? `/ ${slot.res}` : '';
+  if ($('scoreboard').classList.contains('hidden') === false) renderScoreboard();
   const near = !inGulag && me.alive ? nearestSpot() : null;
   $('prompt').textContent = near ? `[E] Ramasser ${WEAPONS[near.weapon].name}` : '';
   const locked = document.pointerLockElement === canvas || touchMode;
@@ -682,11 +735,43 @@ function handle(m) {
     case 'joined':
       myId = m.id;
       roomCode = m.room;
+      myToken = m.token;
+      retries = 0;
+      saveSession();
       history.replaceState(null, '', `/?room=${roomCode}`);
       phase = 'lobby';
       showOnly('lobby');
       break;
+    case 'resume':
+      if (builtMapIdx !== m.mapIdx) buildMap(m.mapIdx);
+      available = new Map(Object.entries(m.weapons));
+      refreshSpots();
+      setMode(!!m.inGulag);
+      phase = 'play';
+      roundEndsAt = performance.now() + m.remainingMs;
+      myKills = m.kills; oppKills = m.oppKills;
+      $('round').textContent = `Manche ${m.round}/${m.rounds} · ${MAPS[m.mapIdx].name}`;
+      me.pos = [...m.pos];
+      me.vy = 0;
+      me.hp = m.hp;
+      me.alive = m.alive;
+      if (!me.slots[0]) { me.slots = [freshPistol(), null]; me.active = 0; }
+      buildGun(me.slots[me.active].weapon);
+      showOnly('hud');
+      banner('Reconnecté !', 2000);
+      break;
+    case 'presence':
+      banner(m.online ? `${nameOf(m.id)} est de retour` : `${nameOf(m.id)} a perdu la connexion… il peut revenir`, 4000);
+      break;
     case 'error':
+      if (m.expired) {
+        clearSession();
+        phase = 'menu';
+        showOnly('menu');
+        $('menuErr').textContent = m.msg;
+        if (ws) ws.close();
+        break;
+      }
       if (phase === 'menu') $('menuErr').textContent = m.msg;
       else banner(m.msg, 3500);
       break;
@@ -733,16 +818,37 @@ function handle(m) {
   }
 }
 
+let reconnectTimer = null, retries = 0;
+const SESSION_KEY = 'fpsopps-session';
+let myToken = null;
+const saveSession = () => sessionStorage.setItem(SESSION_KEY, JSON.stringify({ room: roomCode, token: myToken, name: myName }));
+const loadSession = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return null; } };
+const clearSession = () => sessionStorage.removeItem(SESSION_KEY);
+
 function connect(onOpen) {
-  if (ws) ws.close();
+  clearTimeout(reconnectTimer);
+  if (ws) { ws.onclose = null; ws.close(); }
   const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws = socket;
   socket.onopen = onOpen;
   socket.onmessage = (e) => handle(JSON.parse(e.data));
   socket.onclose = () => {
-    if (ws === socket && phase !== 'menu') banner('Connexion perdue. Recharge la page.', 60000);
+    if (ws !== socket) return;
+    if (!loadSession()) { if (phase !== 'menu') banner('Connexion perdue. Recharge la page.', 60000); return; }
+    if (++retries > 40) { banner('Connexion impossible. Recharge la page.', 60000); return; }
+    banner('Connexion perdue… reconnexion en cours', 2000);
+    reconnectTimer = setTimeout(rejoinNow, 1200);
   };
 }
+function rejoinNow() {
+  const s = loadSession();
+  if (!s) return;
+  connect(() => sendMsg({ type: 'rejoin', room: s.room, token: s.token }));
+}
+// Revenir sur la page (onglet ré-affiché) : on se reconnecte tout de suite si besoin
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && loadSession() && !(ws && ws.readyState === WebSocket.OPEN)) rejoinNow();
+});
 
 // ---------- Menu ----------
 function readName() {
@@ -755,11 +861,15 @@ $('name').value = localStorage.getItem('fpsName') || '';
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('roomInput').value = urlRoom.toUpperCase();
 
+function tryLandscape() { try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch { /* non supporté */ } }
+
 $('create').onclick = () => {
+  tryLandscape();
   myName = readName();
   connect(() => sendMsg({ type: 'join', room: '', name: myName }));
 };
 $('join').onclick = () => {
+  tryLandscape();
   const code = $('roomInput').value.trim().toUpperCase();
   if (!code) { $('menuErr').textContent = 'Entre le code du salon.'; return; }
   myName = readName();
@@ -802,6 +912,7 @@ $('chatInput').addEventListener('keydown', (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (chatOpen) return;
+  if (e.code === 'Tab') { e.preventDefault(); if (phase === 'play') { $('scoreboard').classList.remove('hidden'); renderScoreboard(); } return; }
   if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
   if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); openChat(); return; }
   keys[e.code] = true;
@@ -811,7 +922,10 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Digit1') switchSlot(0);
   else if (e.code === 'Digit2') switchSlot(1);
 });
-window.addEventListener('keyup', (e) => { delete keys[e.code]; });
+window.addEventListener('keyup', (e) => {
+  delete keys[e.code];
+  if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
+});
 
 // Commandes tactiles : joystick gauche, glissement à droite pour regarder.
 const touchUI = $('touchControls');
@@ -877,6 +991,16 @@ document.addEventListener('mousemove', (e) => {
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement !== canvas) me.wantFire = false;
 });
+
+// Reprise automatique si on revient sur la page avec une session en cours
+const savedSession = loadSession();
+if (savedSession) {
+  roomCode = savedSession.room;
+  myName = savedSession.name;
+  $('name').value = savedSession.name;
+  $('menuErr').textContent = 'Reconnexion à ta partie…';
+  rejoinNow();
+}
 
 // ---------- Boucle ----------
 let last = performance.now();

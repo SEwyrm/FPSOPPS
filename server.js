@@ -1,5 +1,6 @@
 // FPS OPPS — serveur : fichiers statiques + WebSocket (salons de 2 joueurs)
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ const ROUND_MS = 180_000;        // 3 minutes par manche
 const BETWEEN_MS = 7_000;        // pause entre deux manches
 const GULAG_MS = 45_000;         // durée maximale d'un duel goulag
 const PICKUP_RESPAWN_MS = 40_000;
+const RECONNECT_MS = 60_000;     // délai pour revenir dans la partie après une coupure
 const PICKUP_RANGE2 = 9;         // 3 m (au carré)
 const MAX_MOVE_SPEED = 10.5;    // vitesse maximale serveur (sprint inclus)
 const MAX_COORD = 34;
@@ -61,7 +63,7 @@ const server = http.createServer(async (req, res) => {
 const rooms = new Map();
 let nextPlayerId = 1;
 
-const send = (ws, msg) => { if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
+const send = (ws, msg) => { if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg)); };
 
 function everyone(room, msg, exceptId = null) {
   for (const p of room.players.values()) if (p.id !== exceptId) send(p.ws, msg);
@@ -139,22 +141,32 @@ function handleJoin(ws, msg) {
     if (room.phase !== 'lobby') return send(ws, { type: 'error', msg: 'Une partie est déjà en cours dans ce salon.' });
   }
   const p = {
-    id: String(nextPlayerId++), ws, name: sanitizeName(msg.name),
+    id: String(nextPlayerId++), ws, token: randomBytes(16).toString('hex'), graceTimer: null, name: sanitizeName(msg.name),
     ready: false, kills: 0, gulagWins: 0,
     hp: 100, alive: true, inGulag: false, pos: [0, 0, 0], yaw: 0, pitch: 0, lastMoveAt: Date.now(), lastShotAt: 0,
   };
   room.players.set(p.id, p);
   ws.playerId = p.id;
   ws.roomCode = room.code;
-  send(ws, { type: 'joined', room: room.code, id: p.id });
+  send(ws, { type: 'joined', room: room.code, id: p.id, token: p.token });
   broadcastLobby(room);
 }
 
+// Coupure : le joueur garde sa place pendant RECONNECT_MS, la manche continue sans pause
 function leave(ws) {
   const room = rooms.get(ws.roomCode);
   if (!room || !ws.playerId) return;
   const p = room.players.get(ws.playerId);
-  if (!p) return;
+  if (!p || p.ws !== ws) return;
+  p.ws = null;
+  if (room.phase === 'lobby') return dropPlayer(room, p);
+  everyone(room, { type: 'presence', id: p.id, online: false });
+  p.graceTimer = setTimeout(() => dropPlayer(room, p), RECONNECT_MS);
+}
+
+function dropPlayer(room, p) {
+  if (p.graceTimer) { clearTimeout(p.graceTimer); p.graceTimer = null; }
+  if (p.ws || !room.players.has(p.id)) return;   // déjà revenu entre-temps
   room.players.delete(p.id);
   if (room.players.size === 0) {
     clearAll(room);
@@ -169,6 +181,30 @@ function leave(ws) {
     everyone(room, { type: 'abandon', name: p.name });
   }
   broadcastLobby(room);
+}
+
+function handleRejoin(ws, msg) {
+  if (ws.playerId) return;
+  const room = rooms.get(String(msg.room || '').trim().toUpperCase());
+  const p = room && [...room.players.values()].find((q) => q.token === msg.token);
+  if (!p) return send(ws, { type: 'error', expired: true, msg: 'Ta session a expiré. Rejoins le salon avec le lien.' });
+  if (p.graceTimer) { clearTimeout(p.graceTimer); p.graceTimer = null; }
+  if (p.ws && p.ws !== ws) { try { p.ws.close(); } catch { /* ignore */ } }
+  p.ws = ws;
+  ws.playerId = p.id;
+  ws.roomCode = room.code;
+  send(ws, { type: 'joined', room: room.code, id: p.id, token: p.token, resumed: true });
+  everyone(room, { type: 'presence', id: p.id, online: true }, p.id);
+  broadcastLobby(room);
+  if (room.phase === 'round') {
+    const opp = [...room.players.values()].find((q) => q.id !== p.id);
+    send(ws, {
+      type: 'resume', round: room.round, rounds: ROUNDS, mapIdx: room.mapIdx,
+      remainingMs: Math.max(0, room.endsAt - Date.now()), pos: p.pos, hp: p.hp, alive: p.alive,
+      inGulag: p.inGulag, weapons: Object.fromEntries(room.weapons),
+      kills: p.kills, oppKills: opp ? opp.kills : 0,
+    });
+  }
 }
 
 function handleReady(room, p) {
@@ -215,6 +251,7 @@ function startRound(room) {
     spawns,
     weapons: Object.fromEntries(room.weapons),
   });
+  room.endsAt = Date.now() + ROUND_MS;
   schedule(room, () => endRound(room), ROUND_MS);
 }
 
@@ -401,6 +438,7 @@ wss.on('connection', (ws) => {
     let msg;
     try { msg = JSON.parse(raw.toString()); } catch { return; }
     if (msg.type === 'join') return handleJoin(ws, msg);
+    if (msg.type === 'rejoin') return handleRejoin(ws, msg);
     const room = rooms.get(ws.roomCode);
     const p = room && room.players.get(ws.playerId);
     if (!p) return;
