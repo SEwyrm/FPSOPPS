@@ -87,3 +87,7 @@ Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec se
 - Rendu mobile allégé (anticrénelage désactivé et résolution réduite).
 - Nouvelle carte « Complexe CELLULE9A » : bureaux, cloisons, classeurs, écrans, panneaux d'affichage, portes de service et éclairage froid.
 - La carte reste générée en 3D dans Three.js ; les éléments décoratifs sont procéduraux et ne sont pas encore des assets GLTF photoréalistes.
+
+## Crédits des modèles
+
+- `public/models/Soldier.glb` : personnage d'exemple de three.js (licence MIT, voir `public/models/LICENSE-three.txt`).

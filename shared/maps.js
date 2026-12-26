@@ -25,12 +25,20 @@ export function border(half, cx = 0, cz = 0, h = 5, t = 1, c = 0x4b5058) {
 function wallSeg(x1, z1, x2, z2, c, h = 3, t = 0.2) {
   return { p: [(x1 + x2) / 2, h / 2, (z1 + z2) / 2], s: [Math.abs(x2 - x1) || t, h, Math.abs(z2 - z1) || t], c };
 }
+// Mur habillé : papier peint en haut, lambris en bas (textures procédurales côté navigateur)
+function wall(x1, z1, x2, z2) {
+  const b = wallSeg(x1, z1, x2, z2, 0xffffff);
+  return [
+    { ...b, p: [b.p[0], 2, b.p[2]], s: [b.s[0], 2, b.s[2]], tex: 'wallpaper' },
+    { ...b, p: [b.p[0], 0.5, b.p[2]], s: [b.s[0], 1, b.s[2]], c: 0xffffff, tex: 'wainscot' },
+  ];
+}
 // Meuble posé au sol : (x, z) = centre, y0 = pied, sx/sy/sz = dimensions
 function fx(x, y0, z, sx, sy, sz, c) {
   return { p: [x, y0 + sy / 2, z], s: [sx, sy, sz], c };
 }
-function deco(x, y, z, sx, sy, sz, c) {
-  return { p: [x, y, z], s: [sx, sy, sz], c };
+function deco(x, y, z, sx, sy, sz, c, tex) {
+  return { p: [x, y, z], s: [sx, sy, sz], c, tex };
 }
 function makeHouseMap() {
   const EXT = 0x47443b, HALL = 0x59513f, SALON = 0x5a3633, KITCHEN = 0x59604f, STUDY = 0x33473f, BED = 0x4a5060;
@@ -38,18 +46,18 @@ function makeHouseMap() {
   const WHITE = 0xb9b4a4, SHEET = 0x8d897c, BLUE = 0x25364e, CLOTH = 0x54262a, BRASS = 0x9b7a45;
   const boxes = [
     // Enveloppe (l'entrée sud est ouverte, la porte de la cave au nord reste fermée)
-    wallSeg(-8, 0, -8, 8, SALON), wallSeg(-8, -8, -8, 0, KITCHEN),
-    wallSeg(8, 0, 8, 8, STUDY), wallSeg(8, -8, 8, 0, BED),
-    wallSeg(-8, 8, -1.7, 8, SALON), wallSeg(-1.7, 8, -0.7, 8, HALL),
-    wallSeg(0.7, 8, 1.7, 8, HALL), wallSeg(1.7, 8, 8, 8, STUDY),
-    wallSeg(-8, -8, 8, -8, EXT),
+    ...wall(-8, 0, -8, 8), ...wall(-8, -8, -8, 0),
+    ...wall(8, 0, 8, 8), ...wall(8, -8, 8, 0),
+    ...wall(-8, 8, -1.7, 8), ...wall(-1.7, 8, -0.7, 8),
+    ...wall(0.7, 8, 1.7, 8), ...wall(1.7, 8, 8, 8),
+    ...wall(-8, -8, 8, -8),
     // Cloisons est-ouest : entre cuisine/salon et chambre/bureau
-    wallSeg(-8, 0, -1.7, 0, KITCHEN), wallSeg(1.7, 0, 8, 0, BED),
+    ...wall(-8, 0, -1.7, 0), ...wall(1.7, 0, 8, 0),
     // Cloisons nord-sud du couloir, avec les ouvertures des portes (salon/bureau à z=4, cuisine/chambre à z=-4)
-    wallSeg(-1.7, 0, -1.7, 3.35, SALON), wallSeg(-1.7, 4.65, -1.7, 8, SALON),
-    wallSeg(-1.7, -8, -1.7, -4.65, KITCHEN), wallSeg(-1.7, -3.35, -1.7, 0, KITCHEN),
-    wallSeg(1.7, 0, 1.7, 3.35, STUDY), wallSeg(1.7, 4.65, 1.7, 8, STUDY),
-    wallSeg(1.7, -8, 1.7, -4.65, BED), wallSeg(1.7, -3.35, 1.7, 0, BED),
+    ...wall(-1.7, 0, -1.7, 3.35), ...wall(-1.7, 4.65, -1.7, 8),
+    ...wall(-1.7, -8, -1.7, -4.65), ...wall(-1.7, -3.35, -1.7, 0),
+    ...wall(1.7, 0, 1.7, 3.35), ...wall(1.7, 4.65, 1.7, 8),
+    ...wall(1.7, -8, 1.7, -4.65), ...wall(1.7, -3.35, 1.7, 0),
     // Linteaux au-dessus des portes
     deco(-1.7, 2.7, 4, 0.2, 0.6, 1.3, HALL), deco(-1.7, 2.7, -4, 0.2, 0.6, 1.3, HALL),
     deco(1.7, 2.7, 4, 0.2, 0.6, 1.3, HALL), deco(1.7, 2.7, -4, 0.2, 0.6, 1.3, HALL),
@@ -81,7 +89,7 @@ function makeHouseMap() {
   ];
   const decor = [
     // Carrelage de la cuisine, tapis du salon et du couloir
-    deco(-4.85, 0.005, -4, 6.3, 0.01, 8, 0x7d786c),
+    deco(-4.85, 0.005, -4, 6.3, 0.01, 8, 0xffffff, 'tiles'),
     deco(0, 0.012, 0, 1.5, 0.012, 14, CLOTH),
     deco(-4.6, 0.01, 4.6, 3, 0.012, 3, GREEN),
     // Cadres du couloir, cadre du miroir, plafonnier de la chambre
@@ -94,10 +102,24 @@ function makeHouseMap() {
   return {
     id: 'maison',
     name: 'Maison (Celulle9)',
-    bg: 0x0a0a0c,
+    bg: 0x0d0505,
     floor: 0x4c3424,
+    floorTex: 'planks',
+    ceilingTex: 'plaster',
     size: 16,
-    fog: [30, 90],
+    fog: [14, 60],
+    // Lumière d'ambiance rouge, sombre et chaude (comme les couloirs de Celulle9)
+    hemi: { color: 0x6a3030, ground: 0x1a0a08, intensity: 0.35 },
+    sun: 0,
+    lampColor: 0xff5a2a,
+    lampIntensity: 16,
+    // Taches de sang sur les murs (plans transparents, à hauteur des yeux)
+    decals: [
+      { x: -7.87, y: 1.4, z: 2.8, ry: Math.PI / 2, w: 0.9, h: 1.2, seed: 2 },
+      { x: 7.87, y: 1.45, z: 5.1, ry: -Math.PI / 2, w: 0.95, h: 1.3, seed: 6 },
+      { x: -0.9, y: 1.35, z: -7.87, ry: 0, w: 0.9, h: 1.1, seed: 10 },
+      { x: 5.8, y: 1.45, z: 7.87, ry: Math.PI, w: 0.9, h: 1.15, seed: 16 },
+    ],
     // Plafonniers chauds, placés par pièce, plus une lampe sur la console de l'entrée
     lamps: [[-4.8, 2.7, 4], [-4.8, 2.7, -4], [0, 2.7, 5], [0, 2.7, -3], [4.8, 2.7, 4], [4.8, 2.7, -4], [1.25, 1.2, 6.2]],
     ceiling: 3.1,

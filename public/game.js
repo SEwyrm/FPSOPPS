@@ -1,6 +1,8 @@
 // FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
 import * as THREE from 'three';
 import { MAPS, WEAPONS, GULAG } from '/shared/maps.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const EYE = 1.6, PH = 1.75, RAD = 0.35;
 const GRAV = 24, JUMP = 8.5;
@@ -130,8 +132,94 @@ window.addEventListener('resize', () => {
 });
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+// ---------- Textures procédurales de la maison ----------
+const TEX_CACHE = {};
+function canvasTex(draw) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d'); draw(g, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function grime(g, s, alpha) {
+  for (let i = 0; i < s * s * 0.06; i++) {
+    g.fillStyle = `rgba(0,0,0,${Math.random() * alpha})`;
+    g.fillRect(Math.random() * s, Math.random() * s, 2, 2);
+  }
+}
+const TEXTURES = {
+  wallpaper: () => canvasTex((g, s) => {
+    g.fillStyle = '#7d5c45'; g.fillRect(0, 0, s, s);
+    for (const [x, y] of [[64, 64], [192, 64], [64, 192], [192, 192]]) {
+      g.fillStyle = 'rgba(40,22,14,0.8)'; g.beginPath(); g.ellipse(x, y, 26, 40, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = 'rgba(20,10,6,0.9)'; g.lineWidth = 3; g.stroke();
+      g.fillStyle = 'rgba(150,110,80,0.55)'; g.beginPath(); g.ellipse(x, y, 10, 18, 0, 0, Math.PI * 2); g.fill();
+    }
+    g.fillStyle = 'rgba(30,18,12,0.7)'; g.beginPath(); g.arc(0, 0, 8, 0, Math.PI * 2); g.fill();
+    // Papier décollé : zones plus claires, usure
+    g.fillStyle = 'rgba(210,190,170,0.12)'; g.fillRect(150, 20, 60, 90);
+    grime(g, s, 0.3);
+  }),
+  wainscot: () => canvasTex((g, s) => {
+    g.fillStyle = '#4a2c1d'; g.fillRect(0, 0, s, s);
+    for (let x = 0; x < s; x += 32) {
+      g.fillStyle = `hsl(20,35%,${17 + Math.random() * 7}%)`; g.fillRect(x + 2, 0, 28, s);
+      g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(x, 0, 2, s);
+    }
+    grime(g, s, 0.35);
+  }),
+  planks: () => canvasTex((g, s) => {
+    for (let y = 0; y < s; y += 32) {
+      g.fillStyle = `hsl(20,38%,${15 + Math.random() * 8}%)`; g.fillRect(0, y, s, 32);
+      g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, y, s, 2);
+      for (let i = 0; i < 5; i++) { g.strokeStyle = 'rgba(0,0,0,0.18)'; g.beginPath(); const yy = y + Math.random() * 32; g.moveTo(0, yy); g.lineTo(s, yy + (Math.random() - 0.5) * 4); g.stroke(); }
+    }
+    grime(g, s, 0.35);
+  }),
+  tiles: () => canvasTex((g, s) => {
+    g.fillStyle = '#6f6a5e'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < s; i += 64) { g.fillStyle = 'rgba(20,18,14,0.8)'; g.fillRect(i, 0, 3, s); g.fillRect(0, i, s, 3); }
+    grime(g, s, 0.4);
+  }),
+  plaster: () => canvasTex((g, s) => {
+    g.fillStyle = '#342a24'; g.fillRect(0, 0, s, s);
+    g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 1.5;
+    for (let i = 0; i < 14; i++) { g.beginPath(); let x = Math.random() * s, y = Math.random() * s; g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 30; y += (Math.random() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); }
+    grime(g, s, 0.4);
+  }),
+};
+function texFor(kind) {
+  if (!TEX_CACHE[kind]) TEX_CACHE[kind] = TEXTURES[kind]();
+  return TEX_CACHE[kind];
+}
+// Tache de sang : silhouette transparente, coulures sombres
+function bloodTex(seed) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 320;
+  const g = c.getContext('2d'); let n = seed * 17;
+  const rand = () => { n = (n * 9301 + 49297) % 233280; return n / 233280; };
+  g.fillStyle = 'rgba(92,0,5,0.95)';
+  g.beginPath(); g.ellipse(128, 60, 46 + rand() * 30, 32 + rand() * 16, rand() * 0.5, 0, Math.PI * 2); g.fill();
+  for (let i = 0; i < 11; i++) {
+    const sx = 60 + rand() * 140, sy = 80 + rand() * 20, len = 70 + rand() * 180;
+    g.strokeStyle = `rgba(${105 + Math.floor(rand() * 30)},3,8,0.95)`;
+    g.lineWidth = 5 + rand() * 11; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(sx, sy); g.bezierCurveTo(sx - 6, sy + len * 0.3, sx + 8, sy + len * 0.7, sx + (rand() - 0.5) * 16, sy + len); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 function addBox(group, b) {
-  const m = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.9 }));
+  let mat;
+  if (b.tex) {
+    const t = texFor(b.tex).clone();
+    t.repeat.set(Math.max(b.s[0], b.s[2]) / 1.2, b.s[1] / 1.2);
+    t.needsUpdate = true;
+    mat = new THREE.MeshStandardMaterial({ color: b.c, map: t, roughness: 0.9 });
+  } else {
+    mat = new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.9 });
+  }
+  const m = new THREE.Mesh(boxGeo, mat);
   m.scale.set(b.s[0], b.s[1], b.s[2]);
   m.position.set(b.p[0], b.p[1], b.p[2]);
   group.add(m);
@@ -177,23 +265,33 @@ function buildMap(idx) {
   }
   mapGroup = new THREE.Group();
   const size = map.size || 64;
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: map.floor, roughness: 1 }));
+  const floorTex = map.floorTex ? texFor(map.floorTex).clone() : null;
+  if (floorTex) { floorTex.repeat.set(size / 2, size / 2); floorTex.needsUpdate = true; }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: map.floor, map: floorTex, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2;
   mapGroup.add(floor);
   if (map.ceiling) {
-    const roof = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x17120e, roughness: 1, side: THREE.DoubleSide }));
+    const roofTex = map.ceilingTex ? texFor(map.ceilingTex).clone() : null;
+    if (roofTex) { roofTex.repeat.set(size / 3, size / 3); roofTex.needsUpdate = true; }
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x17120e, map: roofTex, roughness: 1, side: THREE.DoubleSide }));
     roof.rotation.x = Math.PI / 2;
     roof.position.y = map.ceiling;
     mapGroup.add(roof);
   }
   // Lampes d'ambiance : seules sources de lumière dans la maison
   for (const [x, y, z] of map.lamps || []) {
-    const l = new THREE.PointLight(0xffc27a, 22, 24, 1.3);
+    const l = new THREE.PointLight(map.lampColor || 0xffc27a, map.lampIntensity || 22, 24, 1.3);
     l.position.set(x, y, z);
     mapGroup.add(l);
   }
   map.boxes.forEach((b) => addBox(mapGroup, b));
   (map.decor || []).forEach((b) => addBox(mapGroup, b));
+  for (const d of map.decals || []) {
+    const mat = new THREE.MeshStandardMaterial({ map: bloodTex(d.seed), transparent: true, alphaTest: 0.05, roughness: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mat);
+    m.position.set(d.x, d.y, d.z); m.rotation.y = d.ry; m.renderOrder = 2;
+    mapGroup.add(m);
+  }
 
   // Décor architectural spécifique : complexe de bureaux CELLULE9A.
   if (map.id === 'cellule9a') {
@@ -298,9 +396,12 @@ function setMode(g) {
   }
   // Ambiance sonore : seulement dans la maison
   if (!g && MAPS[builtMapIdx]?.id === 'maison') { audioReady(); startAmbience(); } else stopAmbience();
-  // Éclairage : toujours lumineux (les lampes de la maison s'ajoutent à la lumière générale)
-  hemi.intensity = 1.7;
-  sun.intensity = 1.6;
+  // Éclairage : lumière générale par défaut, ambiance rouge propre à la maison
+  const m = g ? null : MAPS[builtMapIdx];
+  hemi.color.set(m?.hemi?.color ?? 0xffffff);
+  hemi.groundColor.set(m?.hemi?.ground ?? 0x445566);
+  hemi.intensity = m?.hemi?.intensity ?? 1.7;
+  sun.intensity = m ? (m.sun ?? 1.6) : 1.6;
 }
 
 function renderScoreboard() {
@@ -314,18 +415,47 @@ function refreshSpots() {
 }
 
 // Adversaires
+// Personnage glTF libre (Soldier, three.js examples, MIT) : animé Idle / Run
+let characterGltf = null;
+const characterReady = new Promise((resolve) => {
+  new GLTFLoader().load('/models/Soldier.glb', (g) => { characterGltf = g; resolve(); }, undefined, () => resolve());
+});
+characterReady.then(() => remotes.forEach((r) => attachCharacter(r)));
+function attachCharacter(r) {
+  if (!characterGltf || r.model) return;
+  const model = SkeletonUtils.clone(characterGltf.scene);
+  const box = new THREE.Box3().setFromObject(model);
+  const s = 1.8 / Math.max(0.01, box.max.y - box.min.y);
+  model.scale.setScalar(s);
+  model.position.y = -box.min.y * s;
+  r.group.clear();
+  r.group.add(model);
+  r.model = model;
+  r.mixer = new THREE.AnimationMixer(model);
+  r.actions = {};
+  for (const clip of characterGltf.animations) r.actions[clip.name] = r.mixer.clipAction(clip);
+  r.current = null;
+  playAnim(r, 'Idle');
+}
+function playAnim(r, name) {
+  const key = Object.keys(r.actions || {}).find((k) => k.toLowerCase().includes(name.toLowerCase()));
+  if (!key || r.current === key) return;
+  const next = r.actions[key];
+  next.reset().fadeIn(0.2).play();
+  if (r.current) r.actions[r.current].fadeOut(0.2);
+  r.current = key;
+}
 function ensureRemote(id) {
   let r = remotes.get(id);
   if (r) return r;
   const group = new THREE.Group();
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.5), new THREE.MeshStandardMaterial({ color: PALETTE[remotes.size % PALETTE.length] }));
   body.position.y = 0.9;
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), new THREE.MeshStandardMaterial({ color: 0xf1d7b5 }));
-  head.position.y = 1.65;
-  group.add(body, head);
+  group.add(body);
   scene.add(group);
-  r = { group, target: [0, 0, 0], yaw: 0, fresh: true };
+  r = { group, target: [0, 0, 0], yaw: 0, fresh: true, last: null };
   remotes.set(id, r);
+  attachCharacter(r);
   return r;
 }
 function remoteBox(r) {
@@ -499,10 +629,11 @@ let audioCtx = null;
 let ambience = null;
 function startAmbience() {
   if (ambience || !audioCtx || audioCtx.state === 'closed') return;
+  if (audioCtx.state === 'suspended') audioCtx.resume();
   const ctx = audioCtx, t = ctx.currentTime;
   const master = ctx.createGain();
   master.gain.setValueAtTime(0.0001, t);
-  master.gain.exponentialRampToValueAtTime(0.7, t + 4);
+  master.gain.exponentialRampToValueAtTime(1, t + 4);
   master.connect(ctx.destination);
   // Pluie : bruit blanc filtré
   const len = ctx.sampleRate * 3, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
@@ -510,11 +641,11 @@ function startAmbience() {
   const rain = ctx.createBufferSource(); rain.buffer = buf; rain.loop = true;
   const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
   const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
-  const rg = ctx.createGain(); rg.gain.value = 0.035;
+  const rg = ctx.createGain(); rg.gain.value = 0.06;
   rain.connect(hp).connect(lp).connect(rg).connect(master); rain.start();
   // Grondement grave, très filtré
   const dl = ctx.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 170; dl.Q.value = 4;
-  const dg = ctx.createGain(); dg.gain.value = 0.07; dl.connect(dg).connect(master);
+  const dg = ctx.createGain(); dg.gain.value = 0.12; dl.connect(dg).connect(master);
   const drones = [41.2, 41.6, 61.9].map((f) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(dl); o.start(); return o; });
   // Grincements rares et doux
   const creak = () => {
@@ -683,6 +814,12 @@ function updateRemotes(dt) {
     p.y += (r.target[1] - p.y) * k;
     p.z += (r.target[2] - p.z) * k;
     r.group.rotation.y = r.yaw;
+    if (r.mixer) {
+      const moving = r.last && Math.hypot(p.x - r.last.x, p.z - r.last.z) > dt * 0.8;
+      playAnim(r, moving ? 'Run' : 'Idle');
+      r.mixer.update(dt);
+    }
+    r.last = { x: p.x, z: p.z };
   }
 }
 
@@ -932,10 +1069,12 @@ const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('roomInput').value = urlRoom.toUpperCase();
 
 $('create').onclick = () => {
+  audioReady();
   myName = readName();
   connect(() => sendMsg({ type: 'join', room: '', name: myName }));
 };
 $('join').onclick = () => {
+  audioReady();
   const code = $('roomInput').value.trim().toUpperCase();
   if (!code) { $('menuErr').textContent = 'Entre le code du salon.'; return; }
   myName = readName();
@@ -1042,6 +1181,7 @@ $('pickupBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); tryP
 
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
+  audioReady();
   if (document.pointerLockElement !== canvas) {
     if (phase === 'play' && !chatOpen) canvas.requestPointerLock();
     return;
