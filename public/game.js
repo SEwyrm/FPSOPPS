@@ -30,6 +30,9 @@ let spotDefs = [];
 let gunKick = 0;
 let bannerTimer = null;
 const keys = {};
+const touchMove = { x: 0, y: 0 };
+let touchMode = matchMedia('(pointer:coarse)').matches || window.innerWidth < 800;
+let lookPointer = null, lastLookX = 0, lastLookY = 0;
 const remotes = new Map();
 const spotMeshes = new Map();
 
@@ -437,10 +440,10 @@ function tryPickup() {
 }
 
 function updateLocal(dt, now) {
-  const locked = document.pointerLockElement === canvas;
+  const locked = document.pointerLockElement === canvas || touchMode;
   if (locked && !chatOpen && me.alive) {
-    const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
-    const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - touchMove.y;
+    const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + touchMove.x;
     let mx = 0, mz = 0;
     if (f || s) {
       mx = -Math.sin(me.yaw) * f + Math.cos(me.yaw) * s;
@@ -497,8 +500,8 @@ function updateHud(now) {
       : `${WEAPONS[slot.weapon].name}   ${slot.mag} / ${slot.res}`;
   const near = !inGulag && me.alive ? nearestSpot() : null;
   $('prompt').textContent = near ? `[E] Ramasser ${WEAPONS[near.weapon].name}` : '';
-  const locked = document.pointerLockElement === canvas;
-  $('hint').classList.toggle('hidden', locked || chatOpen);
+  const locked = document.pointerLockElement === canvas || touchMode;
+  $('hint').classList.toggle('hidden', (document.pointerLockElement === canvas) || chatOpen);
 }
 
 // ---------- Messages serveur ----------
@@ -713,6 +716,53 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Digit2') switchSlot(1);
 });
 window.addEventListener('keyup', (e) => { delete keys[e.code]; });
+
+// Commandes tactiles : joystick gauche, glissement à droite pour regarder.
+const touchUI = $('touchControls');
+if (touchMode) touchUI.classList.add('active');
+window.addEventListener('resize', () => {
+  touchMode = matchMedia('(pointer:coarse)').matches || window.innerWidth < 800;
+  touchUI.classList.toggle('active', touchMode);
+});
+const stickBase = $('stickBase'), stick = $('stick');
+let stickPointer = null;
+function resetStick() {
+  touchMove.x = 0; touchMove.y = 0; stick.style.transform = 'translate(0,0)';
+}
+stickBase.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); stickPointer = e.pointerId; stickBase.setPointerCapture(e.pointerId);
+});
+stickBase.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== stickPointer) return;
+  const r = stickBase.getBoundingClientRect();
+  const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+  const len = Math.max(1, Math.hypot(dx, dy)), scale = Math.min(1, 43 / len);
+  const x = dx * scale, y = dy * scale;
+  touchMove.x = x / 43; touchMove.y = y / 43;
+  stick.style.transform = `translate(${x}px,${y}px)`;
+});
+stickBase.addEventListener('pointerup', (e) => { if (e.pointerId === stickPointer) { stickPointer = null; resetStick(); } });
+stickBase.addEventListener('pointercancel', resetStick);
+$('lookArea').addEventListener('pointerdown', (e) => {
+  if (!touchMode || phase !== 'play') return;
+  e.preventDefault(); lookPointer = e.pointerId; lastLookX = e.clientX; lastLookY = e.clientY;
+  e.currentTarget.setPointerCapture(e.pointerId); audioReady();
+});
+$('lookArea').addEventListener('pointermove', (e) => {
+  if (e.pointerId !== lookPointer) return;
+  const dx = e.clientX - lastLookX, dy = e.clientY - lastLookY;
+  lastLookX = e.clientX; lastLookY = e.clientY;
+  me.yaw -= dx * 0.004;
+  me.pitch = Math.max(-1.45, Math.min(1.45, me.pitch - dy * 0.004));
+});
+$('lookArea').addEventListener('pointerup', () => { lookPointer = null; });
+$('lookArea').addEventListener('pointercancel', () => { lookPointer = null; });
+$('fireBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); me.wantFire = true; audioReady(); });
+$('fireBtn').addEventListener('pointerup', () => { me.wantFire = false; });
+$('fireBtn').addEventListener('pointercancel', () => { me.wantFire = false; });
+$('jumpBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); if (me.onGround) me.vy = JUMP; });
+$('reloadBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); startReload(); });
+$('pickupBtn').addEventListener('pointerdown', (e) => { e.preventDefault(); tryPickup(); });
 
 canvas.addEventListener('mousedown', (e) => {
   if (e.button !== 0) return;
