@@ -16,6 +16,9 @@ const BETWEEN_MS = 7_000;        // pause entre deux manches
 const GULAG_MS = 45_000;         // durée maximale d'un duel goulag
 const PICKUP_RESPAWN_MS = 40_000;
 const PICKUP_RANGE2 = 9;         // 3 m (au carré)
+const MAX_MOVE_SPEED = 10.5;    // vitesse maximale serveur (sprint inclus)
+const MAX_COORD = 34;
+const shotTimes = new Map();
 const MAX_PLAYERS = 2;
 const ROUNDS = MAPS.length;      // une map par manche
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -137,7 +140,7 @@ function handleJoin(ws, msg) {
   const p = {
     id: String(nextPlayerId++), ws, name: sanitizeName(msg.name),
     ready: false, kills: 0, gulagWins: 0,
-    hp: 100, alive: true, inGulag: false, pos: [0, 0, 0], yaw: 0, pitch: 0,
+    hp: 100, alive: true, inGulag: false, pos: [0, 0, 0], yaw: 0, pitch: 0, lastMoveAt: Date.now(), lastShotAt: 0,
   };
   room.players.set(p.id, p);
   ws.playerId = p.id;
@@ -238,32 +241,64 @@ function endMatch(room) {
 }
 
 // ---------- Combat ----------
+function rayBox(origin, dir, box) {
+  let lo = 0, hi = Infinity;
+  const mins = [box.p[0] - box.s[0] / 2, box.p[1] - box.s[1] / 2, box.p[2] - box.s[2] / 2];
+  const maxs = [box.p[0] + box.s[0] / 2, box.p[1] + box.s[1] / 2, box.p[2] + box.s[2] / 2];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dir[i]) < 1e-8) { if (origin[i] < mins[i] || origin[i] > maxs[i]) return Infinity; continue; }
+    let a = (mins[i] - origin[i]) / dir[i], b = (maxs[i] - origin[i]) / dir[i];
+    if (a > b) [a, b] = [b, a];
+    lo = Math.max(lo, a); hi = Math.min(hi, b);
+    if (lo > hi) return Infinity;
+  }
+  return lo;
+}
+
 function handleHit(room, shooter, msg) {
   if (room.phase !== 'round' || !shooter.alive) return;
   const target = room.players.get(String(msg.target));
   if (!target || target === shooter || !target.alive) return;
-  if (shooter.inGulag !== target.inGulag) return;
-  if (shooter.inGulag && !room.gulag) return;
-  const w = WEAPONS[msg.weapon];
+  if (shooter.inGulag !== target.inGulag || (shooter.inGulag && !room.gulag)) return;
+  const weaponName = String(msg.weapon || '');
+  const w = WEAPONS[weaponName];
   if (!w) return;
-  const hits = Math.min(w.pellets, Math.max(0, Math.floor(Number(msg.hits) || 0)));
-  if (!hits) return;
 
-  target.hp = Math.max(0, target.hp - w.dmg * hits);
+  // Cadence contrôlée par le serveur : les rafales client ne peuvent pas accélérer l'arme.
+  const now = Date.now();
+  const last = shooter.lastShotAt || 0;
+  if (now - last < w.rate * 1000 * 0.88) return;
+  shooter.lastShotAt = now;
+
+  // Le serveur recalcule la visée depuis la dernière orientation reçue.
+  const yaw = shooter.yaw, pitch = shooter.pitch;
+  const dir = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+  const origin = [shooter.pos[0], shooter.pos[1] + 1.6, shooter.pos[2]];
+  const center = [target.pos[0], target.pos[1] + 0.9, target.pos[2]];
+  const to = center.map((v, i) => v - origin[i]);
+  const distance = Math.hypot(...to);
+  if (distance > w.range || distance < 0.1) return;
+  const along = to.reduce((sum, v, i) => sum + v * dir[i], 0);
+  if (along <= 0) return;
+  const perpendicular = Math.sqrt(Math.max(0, distance * distance - along * along));
+  if (perpendicular > 0.85 + along * Math.tan(w.spread + 0.035)) return;
+
+  // Contrôle de ligne de vue : un mur bloque le tir.
+  const boxes = shooter.inGulag ? GULAG.boxes : MAPS[room.mapIdx].boxes;
+  const obstruction = boxes.some((b) => {
+    const t = rayBox(origin, dir, b);
+    return t > 0.05 && t < along - 0.45;
+  });
+  if (obstruction) return;
+
+  // Les dégâts sont calculés par le serveur, jamais depuis le nombre de touches client.
+  target.hp = Math.max(0, target.hp - w.dmg);
   everyone(room, { type: 'hp', id: target.id, hp: target.hp });
   if (target.hp > 0) return;
-
-  if (target.inGulag) {            // duel goulag gagné
-    endGulag(room, shooter.id);
-    return;
-  }
-  // élimination sur la carte -> goulag
+  if (target.inGulag) { endGulag(room, shooter.id); return; }
   target.alive = false;
   shooter.kills++;
-  everyone(room, {
-    type: 'kill', killer: shooter.id, victim: target.id,
-    killerName: shooter.name, victimName: target.name,
-  });
+  everyone(room, { type: 'kill', killer: shooter.id, victim: target.id, killerName: shooter.name, victimName: target.name });
   startGulag(room, shooter, target);
 }
 
@@ -323,11 +358,27 @@ function handlePickup(room, p, msg) {
 
 // ---------- Messages ----------
 function handleMove(room, p, msg) {
+  if (room.phase !== 'round' || !p.alive) return;
   const v = msg.p;
   if (!Array.isArray(v) || v.length !== 3 || !v.every(Number.isFinite)) return;
+  const now = Date.now();
+  const dt = Math.min(0.25, Math.max(0.025, (now - (p.lastMoveAt || now)) / 1000));
+  const dx = v[0] - p.pos[0], dy = v[1] - p.pos[1], dz = v[2] - p.pos[2];
+  const horizontal = Math.hypot(dx, dz);
+  // Limite la vitesse et les téléportations, avec une petite marge pour la latence réseau.
+  if (horizontal > MAX_MOVE_SPEED * dt + 0.85 || Math.abs(dy) > 2.2 || v.some(n => Math.abs(n) > MAX_COORD)) return;
+  const boxes = p.inGulag ? GULAG.boxes : MAPS[room.mapIdx].boxes;
+  const blocked = boxes.some(b => {
+    const minx=b.p[0]-b.s[0]/2, maxx=b.p[0]+b.s[0]/2;
+    const minz=b.p[2]-b.s[2]/2, maxz=b.p[2]+b.s[2]/2;
+    const miny=b.p[1]-b.s[1]/2, maxy=b.p[1]+b.s[1]/2;
+    return v[0]+0.35>minx && v[0]-0.35<maxx && v[2]+0.35>minz && v[2]-0.35<maxz && v[1]+1.75>miny && v[1]+0.5<maxy;
+  });
+  if (blocked) return;
   p.pos = v;
-  p.yaw = Number(msg.yaw) || 0;
-  p.pitch = Number(msg.pitch) || 0;
+  p.yaw = Number.isFinite(msg.yaw) ? Math.atan2(Math.sin(msg.yaw), Math.cos(msg.yaw)) : p.yaw;
+  p.pitch = Number.isFinite(msg.pitch) ? Math.max(-1.45, Math.min(1.45, msg.pitch)) : p.pitch;
+  p.lastMoveAt = now;
   everyone(room, { type: 'pos', id: p.id, p: v, yaw: p.yaw, pitch: p.pitch }, p.id);
 }
 
