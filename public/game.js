@@ -320,6 +320,7 @@ function startReload() {
   if (slot.mag >= w.mag || slot.res <= 0) return;
   me.reloadSlot = me.active;
   me.reloadEnd = performance.now() + w.reload * 1000;
+  reloadSound();
 }
 function finishReload() {
   const slot = me.slots[me.reloadSlot];
@@ -331,6 +332,55 @@ function finishReload() {
   slot.res -= take;
 }
 
+// Audio procédural léger : aucun fichier externe requis.
+let audioCtx = null;
+function audioReady() {
+  if (!audioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) audioCtx = new Ctx();
+  }
+  if (audioCtx?.state === 'suspended') audioCtx.resume();
+}
+function shotSound(weapon) {
+  audioReady();
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+  const settings = { pistol: [150, 0.075], smg: [105, 0.055], shotgun: [72, 0.19], sniper: [58, 0.22] };
+  const [freq, duration] = settings[weapon] || settings.pistol;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  const filter = audioCtx.createBiquadFilter();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(freq * 2.2, now);
+  osc.frequency.exponentialRampToValueAtTime(freq, now + duration);
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(1800, now);
+  filter.frequency.exponentialRampToValueAtTime(240, now + duration);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.24, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+  osc.connect(filter).connect(gain).connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + duration + 0.01);
+}
+function reloadSound() {
+  audioReady();
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+  for (const [i, f] of [420, 260].entries()) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'triangle'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, now + i * 0.12);
+    g.gain.linearRampToValueAtTime(0.08, now + i * 0.12 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.12 + 0.09);
+    o.connect(g).connect(audioCtx.destination); o.start(now + i * 0.12); o.stop(now + i * 0.12 + 0.1);
+  }
+}
+const muzzleLight = new THREE.PointLight(0xffb35c, 0, 5);
+camera.add(muzzleLight);
+muzzleLight.position.set(0.25, -0.12, -0.85);
+let muzzleUntil = 0;
+
 function fire(now) {
   const slot = me.slots[me.active];
   if (!slot || me.reloadSlot !== null) return;
@@ -341,6 +391,9 @@ function fire(now) {
   slot.mag -= 1;
   if (!w.auto) me.wantFire = false;
   gunKick = 0.09;
+  shotSound(slot.weapon);
+  muzzleLight.intensity = 3.2;
+  muzzleUntil = now + 55;
 
   const eye = [me.pos[0], me.pos[1] + EYE, me.pos[2]];
   const base = dirOf(me.yaw, me.pitch);
@@ -424,7 +477,9 @@ function updateView(dt) {
   camera.position.set(me.pos[0], me.pos[1] + EYE, me.pos[2]);
   camera.rotation.set(me.pitch, me.yaw, 0);
   gunKick = Math.max(0, gunKick - dt * 0.8);
-  gunRoot.position.set(GUN_POS[0], GUN_POS[1], GUN_POS[2] + gunKick);
+  gunRoot.position.set(GUN_POS[0], GUN_POS[1] - gunKick * 0.35, GUN_POS[2] + gunKick);
+  gunRoot.rotation.x = -gunKick * 2.4;
+  muzzleLight.intensity = performance.now() < muzzleUntil ? 3.2 : 0;
   me.hurt = Math.max(0, me.hurt - dt * 1.5);
   $('hurt').style.opacity = me.hurt;
 }
@@ -566,6 +621,7 @@ function handle(m) {
     case 'pickupOk':
       me.slots[1] = { weapon: m.weapon, mag: WEAPONS[m.weapon].mag, res: WEAPONS[m.weapon].reserve };
       switchSlot(1);
+      audioReady();
       banner(`Arme trouvée : ${WEAPONS[m.weapon].name}`, 2500);
       break;
     case 'weapon':
