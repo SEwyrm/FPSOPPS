@@ -19,92 +19,80 @@ export function border(half, cx = 0, cz = 0, h = 5, t = 1, c = 0x4b5058) {
   ];
 }
 
-// Map "Maison" : grande maison sombre, pièces et couloirs générés de façon déterministe
-// (le serveur et le navigateur calculent exactement le même plan).
-function rng(seed) {
-  let s = seed >>> 0;
-  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
+// Map "Maison" : la maison de CELLULE9A (rez-de-chaussée, 16 x 16 m), reprise dans son plan
+// (entrée, salon, cuisine, couloir central, bureau, chambre), sans le monstre ni les marques
+// d'horreur, et éclairée par des plafonniers. Serveur et navigateur utilisent les mêmes données.
+function wallSeg(x1, z1, x2, z2, c, h = 3, t = 0.2) {
+  return { p: [(x1 + x2) / 2, h / 2, (z1 + z2) / 2], s: [Math.abs(x2 - x1) || t, h, Math.abs(z2 - z1) || t], c };
 }
-
+// Meuble posé au sol : (x, z) = centre, y0 = pied, sx/sy/sz = dimensions
+function fx(x, y0, z, sx, sy, sz, c) {
+  return { p: [x, y0 + sy / 2, z], s: [sx, sy, sz], c };
+}
 function makeHouseMap() {
-  const N = 8, C = 10, H = (N * C) / 2;      // 80 m x 80 m : grille de 8 x 8 pièces de 10 m
-  const WALL_H = 3.2, WALL_T = 0.4, DOOR = 1.6;
-  const rand = rng(20261226);
-  const wallC = 0x2b2622, furnC = 0x3a2e24;
-  const boxes = border(H, 0, 0, WALL_H, 1, wallC);
-  const spawnCells = [[0, 0], [N - 1, N - 1], [0, N - 1], [N - 1, 0]];
-  const isSpawn = (i, j) => spawnCells.some(([a, b]) => a === i && b === j);
-
-  // Cloison : along "x" (mur horizontal) ou along "z" (mur vertical), avec parfois une porte
-  function partition(cx, cz, alongX) {
-    if (rand() < 0.4) return;                      // ouverture libre
-    const full = rand() < 0.5;
-    if (full) {
-      boxes.push({ p: [cx, WALL_H / 2, cz], s: alongX ? [C, WALL_H, WALL_T] : [WALL_T, WALL_H, C], c: wallC });
-    } else {
-      const half = (C - DOOR) / 2, off = (C + DOOR) / 4;
-      for (const sgn of [-1, 1]) {
-        boxes.push({
-          p: alongX ? [cx + sgn * off, WALL_H / 2, cz] : [cx, WALL_H / 2, cz + sgn * off],
-          s: alongX ? [half, WALL_H, WALL_T] : [WALL_T, WALL_H, half],
-          c: wallC,
-        });
-      }
-    }
-  }
-  // Murs intérieurs : lignes verticales (x) et horizontales (z), sauf le contour déjà posé
-  for (let i = 1; i < N; i++) for (let j = 0; j < N; j++) partition(-H + i * C, -H + j * C + C / 2, false);
-  for (let i = 1; i < N; i++) for (let j = 0; j < N; j++) partition(-H + j * C + C / 2, -H + i * C, true);
-
-  // Meubles dans les pièces (jamais dans les pièces de départ)
-  const cellCenter = (i, j) => [-H + i * C + C / 2, -H + j * C + C / 2];
-  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
-    if (isSpawn(i, j) || rand() < 0.4) continue;
-    const w = 1 + rand() * 2, d = 1 + rand() * 1.5, h = 0.7 + rand() * 1.2;
-    const [cx, cz] = cellCenter(i, j);
-    const reach = (C - Math.max(w, d) - 1.6) / 2;
-    const x = cx + (rand() * 2 - 1) * reach, z = cz + (rand() * 2 - 1) * reach;
-    boxes.push({ p: [x, h / 2, z], s: [w, h, d], c: furnC });
-  }
-
-  // Points de départ : coins de la maison
-  const spawns = spawnCells.map(([i, j]) => { const [x, z] = cellCenter(i, j); return [x, 0, z]; });
-
-  // Armes cachées : coins de pièces libres
-  const inside = (x, z) => boxes.some((b) => Math.abs(x - b.p[0]) < b.s[0] / 2 + 0.5
-    && Math.abs(z - b.p[2]) < b.s[2] / 2 + 0.5);
-  const kinds = ['smg', 'shotgun', 'sniper', 'smg', 'shotgun'];
-  const weapons = [];
-  let guard = 0;
-  while (weapons.length < kinds.length && guard++ < 500) {
-    const i = Math.floor(rand() * N), j = Math.floor(rand() * N);
-    if (isSpawn(i, j)) continue;
-    const x = -H + i * C + 1.2 + rand() * 1.5, z = -H + j * C + 1.2 + rand() * 1.5;
-    if (inside(x, z)) continue;
-    weapons.push({ id: `maison-${weapons.length + 1}`, pos: [x, 0, z], weapon: kinds[weapons.length] });
-  }
-
-  // Quelques lampes éparses : seules sources de lumière, la maison reste sombre
-  const lamps = [];
-  for (let i = 0; i < N; i += 3) for (let j = 0; j < N; j += 3) {
-    const [x, z] = cellCenter(i + 1 < N ? i + 1 : i, j + 1 < N ? j + 1 : j);
-    lamps.push([x, WALL_H - 0.4, z]);
-  }
-
+  const W = 0x6b5f52;     // murs
+  const WOOD = 0x5b3a27, DARK = 0x2a1d15, CHAIR = 0x4a3322, CAB = 0x3b2a20;
+  const boxes = [
+    // Enveloppe : nord plein, sud avec l'entrée (ouverture centrale de 1,4 m)
+    wallSeg(-8, -8, 8, -8, W), wallSeg(-8, -8, -8, 8, W), wallSeg(8, -8, 8, 8, W),
+    wallSeg(-8, 8, -0.7, 8, W), wallSeg(0.7, 8, 8, 8, W),
+    // Cloisons est-ouest (couloir central, portes salon/cuisine/bureau/chambre)
+    wallSeg(-8, 0, -1.7, 0, W), wallSeg(1.7, 0, 8, 0, W),
+    // Cloisons nord-sud du couloir, avec les ouvertures des portes
+    wallSeg(-1.7, -8, -1.7, -4.65, W), wallSeg(-1.7, -3.35, -1.7, 0, W),
+    wallSeg(-1.7, 0, -1.7, 3.35, W), wallSeg(-1.7, 4.65, -1.7, 8, W),
+    wallSeg(1.7, -8, 1.7, -4.65, W), wallSeg(1.7, -3.35, 1.7, 0, W),
+    wallSeg(1.7, 0, 1.7, 3.35, W), wallSeg(1.7, 4.65, 1.7, 8, W),
+    // Salon : cheminée, canapé, table basse, horloge, piano, bibliothèque
+    fx(-7.7, 0, 1.9, 0.5, 1.4, 1.8, 0x6b655c),
+    fx(-4.6, 0, 5.9, 2.2, 0.5, 0.9, 0x54262a),
+    fx(-4.6, 0.5, 6.28, 2.2, 0.6, 0.24, 0x54262a),
+    fx(-4.6, 0, 4.5, 1.1, 0.4, 0.6, DARK),
+    fx(-5.6, 0, 0.42, 0.8, 2.6, 0.5, WOOD),
+    fx(-3.4, 0, 0.43, 1.6, 1.3, 0.45, 0x141414),
+    fx(-7.72, 0, 6.6, 0.4, 2.3, 1.7, CAB),
+    // Cuisine : plan de travail, placards, frigo, table et chaises
+    fx(-4.6, 0, -7.6, 4.2, 0.9, 0.65, 0x495241),
+    fx(-5.3, 1.55, -7.75, 2.4, 0.7, 0.4, 0x495241),
+    fx(-7.4, 0, -7.3, 0.9, 2, 0.9, 0xd9d6cc),
+    fx(-4.7, 0, -3.6, 1.9, 0.8, 1.2, WOOD),
+    fx(-5.3, 0, -4.5, 0.46, 0.6, 0.46, CHAIR),
+    fx(-4.1, 0, -4.5, 0.46, 0.6, 0.46, CHAIR),
+    fx(-4.7, 0, -2.7, 0.46, 0.6, 0.46, CHAIR),
+    // Entrée : petite console
+    fx(1.25, 0, 6.4, 0.5, 0.8, 0.9, WOOD),
+    // Bureau : bureau, fauteuil, bibliothèques
+    fx(5.4, 0, 5.6, 2, 0.8, 1, DARK),
+    fx(5.4, 0, 6.5, 0.46, 0.6, 0.46, CHAIR),
+    fx(3.6, 0, 7.72, 1.6, 2.3, 0.4, CAB),
+    fx(5.5, 0, 7.72, 1.6, 2.3, 0.4, CAB),
+    fx(7.72, 0, 1.6, 0.4, 2.3, 1.6, CAB),
+    fx(5.2, 0, 0.3, 1.6, 2.3, 0.4, CAB),
+    // Chambre : lit, armoire, banc
+    fx(6.6, 0, -6.6, 1.5, 0.6, 2.2, WOOD),
+    fx(6.6, 0.6, -6.55, 1.4, 0.2, 2.05, 0x8d897c),
+    fx(6.6, 0, -7.75, 1.55, 1, 0.1, WOOD),
+    fx(2.3, 0, -7.55, 1, 1.8, 0.7, CAB),
+    fx(2.6, 0, -1, 0.9, 0.45, 0.6, 0x2d4034),
+  ];
   return {
     id: 'maison',
-    name: 'Maison (sombre)',
-    bg: 0x050607,
-    floor: 0x1f1812,
-    size: H * 2,
-    fog: [14, 48],
-    ambient: 0.5,
-    sun: 0.25,
-    lamps,
-    ceiling: WALL_H,
+    name: 'Maison CELLULE9A',
+    bg: 0x0a0a0c,
+    floor: 0x4c3424,
+    size: 16,
+    fog: [30, 90],
+    lamps: [[-4.5, 2.8, 2.5], [-4.5, 2.8, -4], [0, 2.8, -3], [0, 2.8, 4], [4.5, 2.8, 4], [4.5, 2.8, -4]],
+    ceiling: 3.1,
     boxes,
-    spawns,
-    weapons,
+    spawns: [[-6.5, 0, -3.5], [6.3, 0, 2.5], [-6.5, 0, 6.5], [4.2, 0, -3.5]],
+    weapons: [
+      { id: 'maison-1', pos: [-6.6, 0, -1.2], weapon: 'smg' },
+      { id: 'maison-2', pos: [6.6, 0, -1.2], weapon: 'sniper' },
+      { id: 'maison-3', pos: [0, 0, 6.5], weapon: 'shotgun' },
+      { id: 'maison-4', pos: [-2.8, 0, -5.8], weapon: 'pistol' },
+      { id: 'maison-5', pos: [3.2, 0, 5.2], weapon: 'smg' },
+    ],
   };
 }
 

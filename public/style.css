@@ -101,12 +101,7 @@ button{cursor:pointer;touch-action:manipulation}
 #fireBtn{background:var(--rust-d);color:#fff;width:76px;height:76px;font-weight:600}
 
 /* ---- Portrait : demande de rotation ---- */
-#rotate{display:none;position:fixed;inset:0;z-index:99;background:var(--ink);align-items:center;justify-content:center;text-align:center;padding:24px;flex-direction:column}
-#rotate .ico{font-size:56px;animation:tilt 2s ease-in-out infinite}
-#rotate p{font:500 13px 'DM Mono',monospace;letter-spacing:2px;color:#c3a58f}
-@keyframes tilt{0%,100%{transform:rotate(0)}50%{transform:rotate(-90deg)}}
-@media (orientation:portrait) and (pointer:coarse){#rotate{display:flex}}
-
+@media (orientation:portrait) and (pointer:coarse){
 @media (pointer:coarse),(max-width:700px){
   .screen{padding:12px;background:#090b0bd9;justify-content:center}
   #banner{top:30%}

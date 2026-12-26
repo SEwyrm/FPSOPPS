@@ -295,10 +295,9 @@ function setMode(g) {
     scene.background = new THREE.Color(map.bg);
     scene.fog = new THREE.Fog(map.bg, ...(map.fog || [35, 130]));
   }
-  // Éclairage : sombre dans la maison, normal ailleurs
-  const dark = !g && builtMapIdx >= 0 && MAPS[builtMapIdx].ambient !== undefined;
-  hemi.intensity = dark ? MAPS[builtMapIdx].ambient : 1.7;
-  sun.intensity = dark ? (MAPS[builtMapIdx].sun || 0) : 1.6;
+  // Éclairage : toujours lumineux (les lampes de la maison s'ajoutent à la lumière générale)
+  hemi.intensity = 1.7;
+  sun.intensity = 1.6;
 }
 
 function renderScoreboard() {
@@ -520,6 +519,16 @@ function shotSound(weapon) {
   osc.connect(filter).connect(gain).connect(audioCtx.destination);
   osc.start(now);
   osc.stop(now + duration + 0.01);
+  // Claquement : bruit blanc court et filtré, ce qui donne le côté « détonation »
+  const len = Math.floor(audioCtx.sampleRate * Math.min(0.12, duration + 0.04));
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  const noise = audioCtx.createBufferSource(), nf = audioCtx.createBiquadFilter(), ng = audioCtx.createGain();
+  noise.buffer = buf;
+  nf.type = 'bandpass'; nf.frequency.value = weapon === 'sniper' || weapon === 'shotgun' ? 900 : 2200; nf.Q.value = 0.8;
+  ng.gain.value = weapon === 'shotgun' || weapon === 'sniper' ? 0.9 : 0.5;
+  noise.connect(nf).connect(ng).connect(audioCtx.destination);
+  noise.start(now);
 }
 function reloadSound() {
   audioReady();
@@ -877,15 +886,11 @@ $('name').value = localStorage.getItem('fpsName') || '';
 const urlRoom = new URLSearchParams(location.search).get('room');
 if (urlRoom) $('roomInput').value = urlRoom.toUpperCase();
 
-function tryLandscape() { try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch { /* non supporté */ } }
-
 $('create').onclick = () => {
-  tryLandscape();
   myName = readName();
   connect(() => sendMsg({ type: 'join', room: '', name: myName }));
 };
 $('join').onclick = () => {
-  tryLandscape();
   const code = $('roomInput').value.trim().toUpperCase();
   if (!code) { $('menuErr').textContent = 'Entre le code du salon.'; return; }
   myName = readName();
