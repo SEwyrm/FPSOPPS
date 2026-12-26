@@ -109,8 +109,8 @@ const nameOf = (id) => (lobbyPlayers.find((p) => p.id === id) || {}).name || '?'
 
 // ---------- Rendu ----------
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: !touchMode, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, touchMode ? 1.25 : 1.75));
 renderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1000);
@@ -162,6 +162,84 @@ function buildMap(idx) {
   floor.rotation.x = -Math.PI / 2;
   mapGroup.add(floor);
   map.boxes.forEach((b) => addBox(mapGroup, b));
+
+  // Décor architectural spécifique : complexe de bureaux CELLULE9A.
+  if (map.id === 'cellule9a') {
+    const mat = (color, roughness = 0.82, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const add = (geo, material, x, y, z, parent = mapGroup) => {
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.position.set(x, y, z);
+      parent.add(mesh);
+      return mesh;
+    };
+    // Faux plafond modulaire et dalles de sol, pour donner une vraie échelle intérieure.
+    add(new THREE.PlaneGeometry(60, 60), mat(0x9ca39b), 0, 4.35, 0).rotation.x = Math.PI / 2;
+    const tileMat = mat(0x666e68);
+    for (let x = -28; x <= 28; x += 4) {
+      add(new THREE.BoxGeometry(0.035, 0.025, 60), tileMat, x, 0.025, 0);
+    }
+    for (let z = -28; z <= 28; z += 4) {
+      add(new THREE.BoxGeometry(60, 0.025, 0.035), tileMat, 0, 0.025, z);
+    }
+    const deskTop = mat(0x756e60), metal = mat(0x424b4a, 0.55, 0.55);
+    const screen = mat(0x172b30, 0.35, 0.2), paper = mat(0xd0cfc2);
+    const cabinet = mat(0x737b75), chairMat = mat(0x343d3d);
+    function desk(x, z, rot = 0) {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z); g.rotation.y = rot;
+      const top = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.13, 1.35), deskTop);
+      top.position.y = 0.82; g.add(top);
+      for (const sx of [-1.15, 1.15]) for (const sz of [-0.48, 0.48]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.8, 0.09), metal);
+        leg.position.set(sx, 0.4, sz); g.add(leg);
+      }
+      const monitor = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.09), screen);
+      monitor.position.set(0, 1.22, -0.36); g.add(monitor);
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.23, 0.12), metal);
+      stand.position.set(0, 1.02, -0.36); g.add(stand);
+      const keyboard = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.035, 0.24), metal);
+      keyboard.position.set(0, 0.91, 0.2); g.add(keyboard);
+      const sheets = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 0.3), paper);
+      sheets.position.set(0.83, 0.91, 0.25); g.add(sheets);
+      mapGroup.add(g);
+      const seat = add(new THREE.BoxGeometry(0.65, 0.16, 0.65), chairMat, x, 0.55, z + 1.15);
+      const back = add(new THREE.BoxGeometry(0.65, 0.8, 0.12), chairMat, x, 0.95, z + 1.42);
+      seat.rotation.y = back.rotation.y = rot;
+    }
+    desk(-20, -4, Math.PI / 2); desk(20, 4, -Math.PI / 2);
+    desk(-5, 7, Math.PI); desk(5, -7, 0);
+    // Classeurs métalliques, tiroirs et panneaux d'affichage.
+    for (const [x, z] of [[-25, 8], [25, -8], [-17, 18], [17, -18]]) {
+      add(new THREE.BoxGeometry(1.45, 2.25, 0.85), cabinet, x, 1.12, z);
+      for (let y = 0.45; y < 2; y += 0.48) {
+        add(new THREE.BoxGeometry(1.28, 0.025, 0.035), metal, x, y, z + 0.445);
+        add(new THREE.BoxGeometry(0.18, 0.045, 0.045), metal, x, y + 0.18, z + 0.47);
+      }
+    }
+    for (const [x, z, rot] of [[-11.35, -20, 0], [11.35, 20, Math.PI]]) {
+      const board = add(new THREE.BoxGeometry(3.2, 1.45, 0.12), mat(0x59645f), x, 2.25, z);
+      board.rotation.y = rot;
+      for (let i = 0; i < 6; i++) {
+        const note = add(new THREE.BoxGeometry(0.32, 0.28, 0.035), mat([0xc4b77a,0xb7c4b5,0xc3a7a0][i%3]), x - 1.1 + (i%3)*0.82, 2.1 + Math.floor(i/3)*0.48, z + (rot ? -0.09 : 0.09));
+        note.rotation.y = rot;
+      }
+    }
+    // Néons au plafond : lumière froide et zones d'ombre.
+    for (const [x, z] of [[-20,-20],[0,-20],[20,-20],[-20,0],[0,0],[20,0],[-20,20],[0,20],[20,20]]) {
+      const panel = add(new THREE.BoxGeometry(2.3, 0.08, 0.65), mat(0xe4e9dc, 0.35), x, 4.22, z);
+      const glow = new THREE.PointLight(0xd9e8dc, 0.48, 11);
+      glow.position.set(x, 3.95, z); mapGroup.add(glow);
+    }
+    // Portes de service et plaques numérotées.
+    for (const [x, z, rot, label] of [[-12.5,-8,Math.PI/2,'B-04'],[12.5,8,-Math.PI/2,'A-12'],[-21,4,0,'ARCHIVES'],[21,-4,Math.PI,'SECURITE']]) {
+      const door = add(new THREE.BoxGeometry(0.12, 2.7, 1.45), mat(0x59635f), x, 1.35, z);
+      door.rotation.y = rot;
+      const handle = add(new THREE.BoxGeometry(0.06, 0.08, 0.05), mat(0xc0b78e,0.3,0.7), x + Math.cos(rot)*0.1, 1.25, z + Math.sin(rot)*0.1);
+      handle.rotation.y = rot;
+      const sign = add(new THREE.BoxGeometry(0.65, 0.24, 0.07), mat(0x263432), x, 2.95, z);
+      sign.rotation.y = rot;
+    }
+  }
 
   spotMeshes.clear();
   spotDefs = map.weapons;
