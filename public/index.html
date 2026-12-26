@@ -2,157 +2,110 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#090b0b">
   <title>FPS OPPS</title>
-  <style>
-    *{box-sizing:border-box}
-    html,body{margin:0;height:100%;background:#000;color:#eee;font-family:system-ui,-apple-system,sans-serif;overflow:hidden}
-    canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
-    .hidden{display:none !important}
-    .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(10,12,16,.92);padding:24px 28px;border-radius:12px;width:min(440px,92vw);box-shadow:0 10px 40px #000a;z-index:5}
-    .panel h1,.panel h2{margin:0 0 12px}
-    .panel label{display:block;margin-bottom:4px;opacity:.8}
-    .panel input{width:100%;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #334;background:#1b1f27;color:#fff;font-size:16px}
-    .panel button{width:100%;padding:12px;margin-top:6px;border:0;border-radius:8px;background:#e4572e;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
-    .panel button:hover{filter:brightness(1.1)}
-    .row{display:flex;gap:6px}
-    .row input{margin:6px 0}
-    .row button{width:auto;white-space:nowrap;padding:0 14px}
-    .sep{text-align:center;opacity:.6;margin:12px 0}
-    .err{color:#ff7a7a;min-height:1.2em}
-    .hint{opacity:.7;font-size:14px}
-    ul{padding-left:18px}
-    table{width:100%;border-collapse:collapse;margin:10px 0}
-    td,th{padding:6px;border-bottom:1px solid #333;text-align:left}
-    #hud{position:fixed;inset:0;pointer-events:none;z-index:2}
-    #crosshair{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000}
-    #crosshair.hit{background:#ff4d4d}
-    #top{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:18px;font-weight:700;text-shadow:0 1px 3px #000;white-space:nowrap}
-    #timer{font-variant-numeric:tabular-nums;color:#ffd166}
-    #banner{position:absolute;top:22%;left:50%;transform:translateX(-50%);font-size:26px;font-weight:800;text-shadow:0 2px 6px #000;text-align:center;white-space:nowrap}
-    #feed{position:absolute;top:50px;right:12px;text-align:right;font-size:14px;text-shadow:0 1px 3px #000}
-    #bottom{position:absolute;left:12px;bottom:12px;width:240px}
-    #hpWrap{height:12px;background:rgba(0,0,0,.5);border-radius:6px;overflow:hidden}
-    #hp{height:100%;width:100%;background:linear-gradient(90deg,#e63946,#ff9f1c);transition:width .15s}
-    #weapon{margin-top:6px;font-weight:700;text-shadow:0 1px 3px #000}
-    #prompt{position:absolute;bottom:90px;left:50%;transform:translateX(-50%);font-weight:700;text-shadow:0 1px 3px #000;white-space:nowrap}
-    #hint{position:absolute;top:62%;left:50%;transform:translate(-50%,0);background:rgba(0,0,0,.6);padding:10px 16px;border-radius:8px;text-align:center;font-size:15px;white-space:nowrap}
-    #chatLog{position:absolute;left:12px;bottom:92px;width:360px;max-height:200px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font-size:14px;text-shadow:0 1px 3px #000}
-    #chatInput{position:absolute;left:12px;bottom:52px;width:360px;pointer-events:auto;padding:8px;border-radius:6px;border:0;background:rgba(0,0,0,.75);color:#fff;font-size:15px}
-    #hurt{position:fixed;inset:0;background:radial-gradient(transparent 55%,rgba(200,0,0,.85));opacity:0;pointer-events:none;z-index:1}
-    #touchControls{display:none;position:fixed;inset:0;z-index:4;pointer-events:none;touch-action:none}
-    #stickBase{position:absolute;left:22px;bottom:28px;width:132px;height:132px;border:2px solid #ffffff66;border-radius:50%;background:#10182088;pointer-events:auto;touch-action:none}
-    #stick{position:absolute;left:39px;top:39px;width:50px;height:50px;border-radius:50%;background:#ffffffaa;box-shadow:0 2px 12px #0008}
-    #lookArea{position:absolute;right:0;top:0;width:58%;height:72%;pointer-events:auto;touch-action:none}
-    .touchBtn{position:absolute;pointer-events:auto;touch-action:none;border:1px solid #ffffff88;border-radius:50%;background:#18212dcc;color:white;font-weight:800;width:62px;height:62px;font-size:13px}
-    #fireBtn{right:22px;bottom:44px;width:82px;height:82px;background:#a82d25dd}
-    #jumpBtn{right:116px;bottom:32px}
-    #reloadBtn{right:26px;bottom:142px}
-    #pickupBtn{right:104px;bottom:122px}
-    @media (pointer:coarse),(max-width:800px){
-      #touchControls.active{display:block}
-      #hint{top:auto;bottom:175px;font-size:12px;white-space:normal;max-width:80%;text-align:center}
-      #bottom{width:155px;bottom:8px;left:8px}
-      #chatLog{display:none}
-      #top{top:7px;gap:8px;font-size:12px}
-      #feed{font-size:11px;right:6px;top:35px}
-      #banner{font-size:19px;top:18%;white-space:normal;width:90%;text-align:center}
-      .panel{padding:18px;width:min(440px,94vw)}
-    }
-    #rotate{display:none;position:fixed;inset:0;z-index:99;background:#05060a;align-items:center;justify-content:center;text-align:center;font-size:20px;font-weight:700;padding:24px}
-    #rotate .phone{font-size:56px;animation:tilt 2s ease-in-out infinite}
-    @keyframes tilt{0%,100%{transform:rotate(0)}50%{transform:rotate(-90deg)}}
-    @media (orientation:portrait) and (pointer:coarse){#rotate{display:flex;flex-direction:column}}
-    #menu{background:linear-gradient(160deg,rgba(44,10,14,.97),rgba(8,9,12,.97));border:1px solid #ff3b3b33;box-shadow:0 0 60px #ff2a2a22}
-    #menu h1{letter-spacing:.22em;color:#ff4d4d;font-weight:900;text-shadow:0 0 18px #ff2a2a55}
-    .panel button{transition:transform .08s,filter .15s;letter-spacing:.06em;text-transform:uppercase}
-    .panel button:active{transform:scale(.98)}
-    #crosshair{width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid rgba(255,255,255,.85);border-radius:50%;box-shadow:0 0 4px #000}
-    #crosshair::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:50%}
-    #crosshair.hit{border-color:#ff4d4d}
-    #crosshair.hit::after{background:#ff4d4d}
-    #ammo{position:absolute;right:22px;bottom:18px;text-align:right;text-shadow:0 2px 6px #000}
-    #wname{font-size:13px;letter-spacing:.18em;text-transform:uppercase;opacity:.85;font-weight:800}
-    #ammoNums{font-size:48px;font-weight:900;font-variant-numeric:tabular-nums;line-height:1}
-    #ammoNums small{font-size:20px;opacity:.7;margin-left:6px}
-    #feed .fl{display:inline-block;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:6px;margin:3px 0;font-size:14px}
-    #hpWrap{height:10px;border-radius:6px;border:1px solid #ffffff22}
-    #scoreboard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:rgba(6,8,12,.82);padding:16px 20px;border-radius:12px;border:1px solid #ffffff22}
-    #scoreboard h3{margin:0 0 8px;letter-spacing:.15em;text-transform:uppercase;font-size:14px;opacity:.8}
-    #scoreboard td,#scoreboard th{border-bottom:1px solid #ffffff1a;padding:8px}
-    #banner{background:rgba(0,0,0,.35);padding:6px 18px;border-radius:8px}
-  </style>
+  <link rel="stylesheet" href="/style.css?v=fps1">
   <script type="importmap">
     { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
   </script>
 </head>
 <body>
   <canvas id="c"></canvas>
+  <div class="grain"></div>
+  <div class="vignette"></div>
 
-  <!-- Menu d'accueil -->
-  <div id="menu" class="panel">
-    <h1>FPS OPPS</h1>
-    <label for="name">Ton pseudo</label>
-    <input id="name" maxlength="16" placeholder="Pseudo">
-    <button id="create">Créer une partie</button>
-    <div class="sep">ou rejoindre une partie</div>
-    <div class="row">
-      <input id="roomInput" maxlength="8" placeholder="Code du salon">
-      <button id="join">Rejoindre</button>
+  <!-- Menu principal -->
+  <div id="menu" class="screen">
+    <div class="menu-card">
+      <div class="eyebrow">FPS MULTIJOUEUR · 2 JOUEURS</div>
+      <div class="logo">FPS <span>OPPS</span></div>
+      <div class="subtitle">3 MANCHES · 3 MINUTES · GOULAG 1 CONTRE 1</div>
+
+      <label class="label" for="name">PSEUDO</label>
+      <input id="name" maxlength="16" placeholder="Ton pseudo" autocomplete="off">
+      <button id="create">NOUVELLE PARTIE <b>↗</b></button>
+
+      <div class="sep">OU REJOINDRE</div>
+      <div class="row">
+        <input id="roomInput" maxlength="8" placeholder="CODE DU SALON" autocomplete="off">
+        <button id="join">REJOINDRE</button>
+      </div>
+      <p id="menuErr" class="err"></p>
+
+      <div class="help">PC · WASD · SOURIS · CLIC TIR · R RECHARGER · E RAMASSER · 1 / 2 ARMES · TAB SCORES · T CHAT<br>MOBILE · JOYSTICK À GAUCHE · GLISSER POUR VISER · TIR À DROITE</div>
     </div>
-    <p id="menuErr" class="err"></p>
   </div>
 
   <!-- Salon -->
-  <div id="lobby" class="panel hidden">
-    <h2>Salon <span id="code"></span></h2>
-    <p>Envoie ce lien à ton ami :</p>
-    <div class="row">
-      <input id="link" readonly>
-      <button id="copy">Copier</button>
+  <div id="lobby" class="screen hidden">
+    <div class="menu-card">
+      <div class="eyebrow">SALON PRIVÉ</div>
+      <h2>Salon <span id="code"></span></h2>
+      <p>Envoie ce lien à ton ami pour qu'il rejoigne la partie :</p>
+      <div class="row">
+        <input id="link" readonly>
+        <button id="copy" class="ghost" style="width:auto;margin-top:0;padding:0 16px">COPIER</button>
+      </div>
+      <div class="sep">JOUEURS</div>
+      <ul id="players"></ul>
+      <p id="status" class="hint"></p>
+      <button id="ready">PRÊT</button>
+      <div class="help">3 manches · 3 maps tirées au sort · armes dans les coffres · éliminé ? direction la goulag</div>
     </div>
-    <ul id="players"></ul>
-    <p id="status" class="hint"></p>
-    <button id="ready">Prêt</button>
-    <p class="hint">3 manches, 3 maps, 3 minutes chacune. Les armes sont cachées sur la carte. Tué ? Direction la goulag (duel 1 contre 1).</p>
   </div>
 
   <!-- HUD en jeu -->
-  <div id="rotate"><div><div class="phone">&#128241;</div>Tourne ton téléphone à l'horizontale</div></div>
   <div id="hud" class="hidden">
-    <div id="crosshair"></div>
-    <div id="top">
-      <span id="round"></span>
-      <span id="timer"></span>
-      <span id="score"></span>
+    <div class="top">
+      <div class="chapter">FPS OPPS <small id="round"></small></div>
+      <div style="text-align:right">
+        <div id="score"></div>
+        <div id="timer"></div>
+      </div>
     </div>
+
+    <div id="crosshair"></div>
     <div id="banner" class="hidden"></div>
     <div id="feed"></div>
-    <div id="ammo"><div id="wname"></div><div id="ammoNums"><span id="mag">0</span><small id="res"></small></div></div>
-    <div id="scoreboard" class="hidden"></div>
     <div id="prompt"></div>
+
     <div id="bottom">
       <div id="hpWrap"><div id="hp"></div></div>
     </div>
+
+    <div id="ammo">
+      <div id="wname"></div>
+      <div id="ammoNums"><span id="mag">0</span><small id="res"></small></div>
+    </div>
+
     <div id="chatLog"></div>
-    <input id="chatInput" class="hidden" maxlength="200" placeholder="Message (Entrée pour envoyer, Échap pour annuler)">
-    <div id="hint">PC : ZQSD/WASD · Espace saut · Maj sprint · Clic tir · R recharger · E ramasser · 1/2 armes · T chat</div>
+    <input id="chatInput" class="hidden" maxlength="200" placeholder="Message · Entrée pour envoyer · Échap pour annuler">
+    <div id="scoreboard" class="hidden"></div>
+    <div id="hint">CLIQUE POUR JOUER · WASD · ESPACE SAUT · MAJ SPRINT · R · E · 1/2 · T CHAT · TAB SCORES</div>
+
     <div id="touchControls">
       <div id="stickBase"><div id="stick"></div></div>
       <div id="lookArea"></div>
       <button id="fireBtn" class="touchBtn">TIR</button>
-      <button id="jumpBtn" class="touchBtn">SAUT</button>
-      <button id="reloadBtn" class="touchBtn">RECH.</button>
-      <button id="pickupBtn" class="touchBtn">PRENDRE</button>
+      <button id="jumpBtn" class="touchBtn" style="right:110px;bottom:120px">SAUT</button>
+      <button id="reloadBtn" class="touchBtn" style="right:24px;bottom:230px">RECH.</button>
+      <button id="pickupBtn" class="touchBtn" style="right:110px;bottom:230px">PRENDRE</button>
     </div>
   </div>
   <div id="hurt"></div>
 
+  <!-- Rotation en mode portrait -->
+  <div id="rotate"><div class="ico">📱</div><p>TOURNE TON TÉLÉPHONE À L'HORIZONTALE</p></div>
+
   <!-- Fin de manche / de partie -->
-  <div id="endscreen" class="panel hidden">
-    <h2 id="endTitle"></h2>
-    <div id="endBody"></div>
-    <button id="endBtn" class="hidden"></button>
+  <div id="endscreen" class="screen hidden">
+    <div class="menu-card">
+      <div class="eyebrow">RÉSULTATS</div>
+      <h2 id="endTitle"></h2>
+      <div id="endBody"></div>
+      <button id="endBtn" class="hidden"></button>
+    </div>
   </div>
 
   <script type="module" src="/game.js"></script>

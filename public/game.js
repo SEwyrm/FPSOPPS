@@ -154,6 +154,21 @@ gulagBoxes = GULAG.boxes.map(toAABB);
 
 // Carte courante
 let mapGroup = null;
+// Coffre d'arme : caisse métallique avec une bande de couleur selon l'arme
+function makeCrate(w) {
+  const c = WEAPONS[w.weapon].color;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.6, 0.6), new THREE.MeshStandardMaterial({ color: 0x3b4236, roughness: 0.7, metalness: 0.35 }));
+  body.position.y = 0.3;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.08, 0.64), new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6 }));
+  band.position.y = 0.52;
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.62), new THREE.MeshStandardMaterial({ color: 0x2a3026, roughness: 0.6, metalness: 0.4 }));
+  lid.position.y = 0.61;
+  g.add(body, band, lid);
+  g.position.set(w.pos[0], 0, w.pos[2]);
+  return g;
+}
+
 function buildMap(idx) {
   const map = MAPS[idx];
   if (mapGroup) {
@@ -260,12 +275,7 @@ function buildMap(idx) {
   spotMeshes.clear();
   spotDefs = map.weapons;
   for (const w of map.weapons) {
-    const c = WEAPONS[w.weapon].color;
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 0.25, 0.3),
-      new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6 }),
-    );
-    mesh.position.set(w.pos[0], 0.4, w.pos[2]);
+    const mesh = makeCrate(w);
     mapGroup.add(mesh);
     spotMeshes.set(w.id, mesh);
   }
@@ -452,11 +462,13 @@ function spawnMe(s, yaw = Math.atan2(s[0], s[2])) {
   buildGun('pistol');
 }
 
+let drawT = 0;
 function switchSlot(i) {
   if (!me.slots[i]) return;
   me.active = i;
   me.reloadSlot = null;
   buildGun(me.slots[i].weapon);
+  drawT = 0.3;
 }
 
 function startReload() {
@@ -626,6 +638,10 @@ function updateView(dt) {
   gunKick = Math.max(0, gunKick - dt * 0.8);
   const t = performance.now() / 1000, bob = me.moving ? 1 : 0;
   gunRoot.position.set(GUN_POS[0] + Math.cos(t * 9) * 0.004 * bob, GUN_POS[1] - gunKick * 0.35 + Math.sin(t * 9) * 0.006 * bob, GUN_POS[2] + gunKick);
+  drawT = Math.max(0, drawT - dt);
+  const reloadTilt = me.reloadSlot !== null ? -0.35 : 0;
+  gunRoot.rotation.z += (reloadTilt - gunRoot.rotation.z) * Math.min(1, dt * 8);
+  gunRoot.position.y -= drawT * 0.6;
   gunRoot.rotation.x = -gunKick * 2.4;
   const flashing = performance.now() < muzzleUntil;
   muzzleLight.intensity = flashing ? 3.2 : 0;
@@ -1018,7 +1034,6 @@ function frame(now) {
     }
     updateHud(now);
   }
-  for (const m of spotMeshes.values()) m.rotation.y += dt * 1.5;
   updateView(dt);
   renderer.render(scene, camera);
 }
