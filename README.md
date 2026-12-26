@@ -1,1 +1,72 @@
-# FPSOPPS
+# FPS OPPS
+
+FPS multijoueur jouable à **2 dans le navigateur**, avec un style inspiré de Warzone :
+
+- **3 manches**, chacune sur une map différente, de **3 minutes**.
+- **Armes cachées** dans la map : pistolet de départ, puis SMG, fusil à pompe ou sniper à ramasser (touche **E**).
+- **Goulag** : quand tu te fais éliminer, tu es envoyé avec ton tueur dans une petite arène 1 contre 1. Le gagnant revient sur la carte.
+- **Tableau final** à la fin des 3 manches, avec le vainqueur.
+- **Chat écrit** entre les deux joueurs.
+- **Lien à partager** : crée une partie, copie le lien, ton ami le colle et rejoint.
+
+## Lancer le jeu
+
+Prérequis : [Node.js](https://nodejs.org) 18 ou plus récent.
+
+```bash
+npm install
+npm start
+```
+
+Puis ouvre <http://localhost:3000>, clique sur **Créer une partie** et copie le lien du salon.
+
+### Jouer à deux
+
+- **Sur le même réseau Wi‑Fi** : ton ami ouvre `http://IP_DE_TON_PC:3000/?room=CODE` (remplace par ton IP locale et le code du salon).
+- **Sur internet** : déploie le dossier sur un hébergeur qui supporte Node et WebSocket (Render, Railway, Fly.io…), ou utilise un tunnel comme ngrok. Le serveur écoute sur le port défini par la variable `PORT`.
+
+## Commandes
+
+| Action | Touche |
+| --- | --- |
+| Avancer / reculer / côtés | W A S D (sur un clavier AZERTY, ce sont les touches Z Q S D, à la même position) |
+| Sauter | Espace |
+| Sprint | Maj |
+| Tirer | Clic gauche (maintenir pour les armes automatiques) |
+| Recharger | R |
+| Ramasser une arme cachée | E |
+| Changer d'arme | 1 (principale) / 2 (pistolet) |
+| Chat | T ou Entrée (Entrée pour envoyer, Échap pour annuler) |
+
+## Règles
+
+- Chaque manche commence sur une map différente, avec le pistolet seulement, à un point de départ aléatoire.
+- Un tir touche un adversaire : les dégâts sont calculés par le serveur. Un joueur à 0 PV est éliminé : son tueur gagne un point, et les deux joueurs vont en goulag.
+- Le duel goulag dure 45 secondes au maximum. Le vainqueur revient sur la carte. Un duel gagné ne compte pas comme élimination, il est affiché à part.
+- Une arme ramassée est indisponible pendant 40 secondes.
+- Le score final est le nombre d'éliminations sur les 3 manches. En cas d'égalité, la partie est nulle.
+- Si un joueur quitte la partie en cours, le salon revient au lobby.
+
+## Structure
+
+```
+server.js           Serveur HTTP + WebSocket : salons, manches, dégâts, goulag, armes, chat
+shared/maps.js      Armes, maps (boîtes, points de départ, armes cachées) et goulag
+public/index.html   Interface : menu, salon, HUD, tableau de fin
+public/game.js      Client Three.js : rendu, déplacements, tirs, collisions, messages
+```
+
+Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec ses boîtes, ses `spawns` et ses `weapons`, et au moins 2 points de départ. Il y a une manche par map, donc le nombre de manches suit automatiquement le nombre de maps.
+
+## Limites connues (v0.1)
+
+- Le serveur fait confiance aux positions envoyées par le client (pas de contrôle anti-triche).
+- Pas de modèles 3D ni de sons pour l'instant : les joueurs sont des boîtes colorées.
+- Pas encore de mode bot solo.
+
+## Idées pour la suite
+
+- Sons et effets de tir, animations.
+- Vérification côté serveur des positions et des tirs.
+- Armes et perks supplémentaires, un vrai loadout au début de chaque manche.
+- Modèles 3D (GLTF) pour les personnages et les armes.

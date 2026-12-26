@@ -1,0 +1,17 @@
+{
+  "name": "fpsopps",
+  "version": "0.1.0",
+  "description": "FPS multijoueur à 2 : manches, maps, armes cachées, goulag et chat.",
+  "private": true,
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FPS OPPS</title>
+  <style>
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100%;background:#000;color:#eee;font-family:system-ui,-apple-system,sans-serif;overflow:hidden}
+    canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+    .hidden{display:none !important}
+    .panel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(10,12,16,.92);padding:24px 28px;border-radius:12px;width:min(440px,92vw);box-shadow:0 10px 40px #000a;z-index:5}
+    .panel h1,.panel h2{margin:0 0 12px}
+    .panel label{display:block;margin-bottom:4px;opacity:.8}
+    .panel input{width:100%;padding:10px;margin:6px 0;border-radius:8px;border:1px solid #334;background:#1b1f27;color:#fff;font-size:16px}
+    .panel button{width:100%;padding:12px;margin-top:6px;border:0;border-radius:8px;background:#e4572e;color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+    .panel button:hover{filter:brightness(1.1)}
+    .row{display:flex;gap:6px}
+    .row input{margin:6px 0}
+    .row button{width:auto;white-space:nowrap;padding:0 14px}
+    .sep{text-align:center;opacity:.6;margin:12px 0}
+    .err{color:#ff7a7a;min-height:1.2em}
+    .hint{opacity:.7;font-size:14px}
+    ul{padding-left:18px}
+    table{width:100%;border-collapse:collapse;margin:10px 0}
+    td,th{padding:6px;border-bottom:1px solid #333;text-align:left}
+    #hud{position:fixed;inset:0;pointer-events:none;z-index:2}
+    #crosshair{position:absolute;left:50%;top:50%;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000}
+    #crosshair.hit{background:#ff4d4d}
+    #top{position:absolute;top:12px;left:50%;transform:translateX(-50%);display:flex;gap:18px;font-weight:700;text-shadow:0 1px 3px #000;white-space:nowrap}
+    #timer{font-variant-numeric:tabular-nums;color:#ffd166}
+    #banner{position:absolute;top:22%;left:50%;transform:translateX(-50%);font-size:26px;font-weight:800;text-shadow:0 2px 6px #000;text-align:center;white-space:nowrap}
+    #feed{position:absolute;top:50px;right:12px;text-align:right;font-size:14px;text-shadow:0 1px 3px #000}
+    #bottom{position:absolute;left:12px;bottom:12px;width:240px}
+    #hpWrap{height:12px;background:rgba(0,0,0,.5);border-radius:6px;overflow:hidden}
+    #hp{height:100%;width:100%;background:linear-gradient(90deg,#e63946,#ff9f1c);transition:width .15s}
+    #weapon{margin-top:6px;font-weight:700;text-shadow:0 1px 3px #000}
+    #prompt{position:absolute;bottom:90px;left:50%;transform:translateX(-50%);font-weight:700;text-shadow:0 1px 3px #000;white-space:nowrap}
+    #hint{position:absolute;top:62%;left:50%;transform:translate(-50%,0);background:rgba(0,0,0,.6);padding:10px 16px;border-radius:8px;text-align:center;font-size:15px;white-space:nowrap}
+    #chatLog{position:absolute;left:12px;bottom:92px;width:360px;max-height:200px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font-size:14px;text-shadow:0 1px 3px #000}
+    #chatInput{position:absolute;left:12px;bottom:52px;width:360px;pointer-events:auto;padding:8px;border-radius:6px;border:0;background:rgba(0,0,0,.75);color:#fff;font-size:15px}
+    #hurt{position:fixed;inset:0;background:radial-gradient(transparent 55%,rgba(200,0,0,.85));opacity:0;pointer-events:none;z-index:1}
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="c"></canvas>
+
+  <!-- Menu d'accueil -->
+  <div id="menu" class="panel">
+    <h1>FPS OPPS</h1>
+    <label for="name">Ton pseudo</label>
+    <input id="name" maxlength="16" placeholder="Pseudo">
+    <button id="create">Créer une partie</button>
+    <div class="sep">ou rejoindre une partie</div>
+    <div class="row">
+      <input id="roomInput" maxlength="8" placeholder="Code du salon">
+      <button id="join">Rejoindre</button>
+    </div>
+    <p id="menuErr" class="err"></p>
+  </div>
+
+  <!-- Salon -->
+  <div id="lobby" class="panel hidden">
+    <h2>Salon <span id="code"></span></h2>
+    <p>Envoie ce lien à ton ami :</p>
+    <div class="row">
+      <input id="link" readonly>
+      <button id="copy">Copier</button>
+    </div>
+    <ul id="players"></ul>
+    <p id="status" class="hint"></p>
+    <button id="ready">Prêt</button>
+    <p class="hint">3 manches, 3 maps, 3 minutes chacune. Les armes sont cachées sur la carte. Tué ? Direction la goulag (duel 1 contre 1).</p>
+  </div>
+
+  <!-- HUD en jeu -->
+  <div id="hud" class="hidden">
+    <div id="crosshair"></div>
+    <div id="top">
+      <span id="round"></span>
+      <span id="timer"></span>
+      <span id="score"></span>
+    </div>
+    <div id="banner" class="hidden"></div>
+    <div id="feed"></div>
+    <div id="prompt"></div>
+    <div id="bottom">
+      <div id="hpWrap"><div id="hp"></div></div>
+      <div id="weapon"></div>
+    </div>
+    <div id="chatLog"></div>
+    <input id="chatInput" class="hidden" maxlength="200" placeholder="Message (Entrée pour envoyer, Échap pour annuler)">
+    <div id="hint">Clique pour jouer · ZQSD/WASD · Espace saut · Maj sprint · Clic tir · R recharger · E ramasser · 1/2 armes · T chat</div>
+  </div>
+  <div id="hurt"></div>
+
+  <!-- Fin de manche / de partie -->
+  <div id="endscreen" class="panel hidden">
+    <h2 id="endTitle"></h2>
+    <div id="endBody"></div>
+    <button id="endBtn" class="hidden"></button>
+  </div>
+
+  <script type="module" src="/game.js"></script>
+</body>
+</html>

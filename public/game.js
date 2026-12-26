@@ -1,0 +1,699 @@
+// FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
+import * as THREE from 'three';
+import { MAPS, WEAPONS, GULAG } from '/shared/maps.js';
+
+const EYE = 1.6, PH = 1.75, RAD = 0.35;
+const GRAV = 24, JUMP = 8.5;
+const SEND_EVERY = 90;           // ms entre deux envois de position
+const PICK_RANGE2 = 9;           // 3 m au carré
+const PALETTE = [0xe06c75, 0x61afef, 0x98c379, 0xe5c07b];
+const GUN_POS = [0.22, -0.2, -0.35];
+const GUN_SIZE = { pistol: [0.12, 0.16, 0.4], smg: [0.13, 0.14, 0.55], shotgun: [0.16, 0.14, 0.8], sniper: [0.1, 0.12, 1.0] };
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const freshPistol = () => ({ weapon: 'pistol', mag: WEAPONS.pistol.mag, res: WEAPONS.pistol.reserve });
+const dirOf = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+
+// ---------- État ----------
+let ws = null;
+let myId = null, myName = 'Joueur', roomCode = null;
+let phase = 'menu';              // menu | lobby | play | between | end
+let lobbyPlayers = [];
+let builtMapIdx = -1;
+let roundEndsAt = 0;
+let myKills = 0, oppKills = 0;
+let inGulag = false, chatOpen = false;
+let mapBoxes = [], gulagBoxes = [], activeBoxes = [];
+let available = new Map();       // id arme -> disponible
+let spotDefs = [];
+let gunKick = 0;
+let bannerTimer = null;
+const keys = {};
+const remotes = new Map();
+const spotMeshes = new Map();
+
+const me = {
+  pos: [0, 0, 0], vy: 0, yaw: 0, pitch: 0, hp: 100, alive: true, onGround: false,
+  slots: [null, null], active: 0, reloadSlot: null, reloadEnd: 0, lastShot: 0, wantFire: false, hurt: 0,
+};
+
+// ---------- Interface ----------
+const sendMsg = (o) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); };
+
+function showOnly(id) {
+  for (const el of ['menu', 'lobby', 'hud', 'endscreen']) $(el).classList.toggle('hidden', el !== id);
+}
+
+function banner(text, ms = 2500) {
+  const el = $('banner');
+  el.textContent = text;
+  el.classList.remove('hidden');
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => el.classList.add('hidden'), ms);
+}
+
+function feed(html) {
+  const d = document.createElement('div');
+  d.className = 'fl';
+  d.innerHTML = html;
+  $('feed').prepend(d);
+  setTimeout(() => d.remove(), 6000);
+  while ($('feed').children.length > 6) $('feed').lastChild.remove();
+}
+
+function chatLine(name, text) {
+  const d = document.createElement('div');
+  d.innerHTML = `<b>${esc(name)}</b> : ${esc(text)}`;
+  $('chatLog').appendChild(d);
+  while ($('chatLog').children.length > 30) $('chatLog').firstChild.remove();
+}
+
+function scoreTable(list) {
+  return `<table><tr><th>Joueur</th><th>Éliminations</th><th>Duels gagnés</th></tr>${list
+    .map((s) => `<tr><td>${esc(s.name)}${s.id === myId ? ' (toi)' : ''}</td><td>${s.kills}</td><td>${s.gulagWins}</td></tr>`)
+    .join('')}</table>`;
+}
+
+function renderLobby() {
+  $('code').textContent = roomCode || '';
+  $('link').value = `${location.origin}/?room=${roomCode}`;
+  $('players').innerHTML = lobbyPlayers
+    .map((p) => `<li>${esc(p.name)}${p.id === myId ? ' (toi)' : ''} ${p.ready ? '✅ prêt' : '…'}</li>`)
+    .join('');
+  const mine = lobbyPlayers.find((p) => p.id === myId);
+  $('ready').textContent = mine && mine.ready ? 'Annuler' : 'Prêt';
+  $('status').textContent = lobbyPlayers.length < 2
+    ? "En attente d'un 2e joueur… envoie-lui le lien !"
+    : 'Quand vous êtes prêts tous les deux, la partie démarre.';
+}
+
+function leaveToLobby() {
+  phase = 'lobby';
+  roundEndsAt = 0;
+  if (builtMapIdx >= 0) setMode(false);
+  me.wantFire = false;
+  document.exitPointerLock();
+  chatOpen = false;
+  $('chatInput').classList.add('hidden');
+  available = new Map();
+  refreshSpots();
+  showOnly('lobby');
+  renderLobby();
+}
+
+const nameOf = (id) => (lobbyPlayers.find((p) => p.id === id) || {}).name || '?';
+
+// ---------- Rendu ----------
+const canvas = $('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1000);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.0));
+const sun = new THREE.DirectionalLight(0xffffff, 1.1);
+sun.position.set(20, 40, 10);
+scene.add(sun);
+window.addEventListener('resize', () => {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+function addBox(group, b) {
+  const m = new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.9 }));
+  m.scale.set(b.s[0], b.s[1], b.s[2]);
+  m.position.set(b.p[0], b.p[1], b.p[2]);
+  group.add(m);
+}
+const toAABB = (b) => ({
+  minx: b.p[0] - b.s[0] / 2, maxx: b.p[0] + b.s[0] / 2,
+  miny: b.p[1] - b.s[1] / 2, maxy: b.p[1] + b.s[1] / 2,
+  minz: b.p[2] - b.s[2] / 2, maxz: b.p[2] + b.s[2] / 2,
+});
+
+// Goulag : construite une seule fois, loin des cartes
+const gulagGroup = new THREE.Group();
+const gFloor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 1 }));
+gFloor.rotation.x = -Math.PI / 2;
+gFloor.position.set(GULAG.center[0], 0.01, GULAG.center[2]);
+gulagGroup.add(gFloor);
+GULAG.boxes.forEach((b) => addBox(gulagGroup, b));
+scene.add(gulagGroup);
+gulagBoxes = GULAG.boxes.map(toAABB);
+
+// Carte courante
+let mapGroup = null;
+function buildMap(idx) {
+  const map = MAPS[idx];
+  if (mapGroup) {
+    scene.remove(mapGroup);
+    mapGroup.traverse((o) => { if (o.material) o.material.dispose(); });
+  }
+  mapGroup = new THREE.Group();
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), new THREE.MeshStandardMaterial({ color: map.floor, roughness: 1 }));
+  floor.rotation.x = -Math.PI / 2;
+  mapGroup.add(floor);
+  map.boxes.forEach((b) => addBox(mapGroup, b));
+
+  spotMeshes.clear();
+  spotDefs = map.weapons;
+  for (const w of map.weapons) {
+    const c = WEAPONS[w.weapon].color;
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 0.25, 0.3),
+      new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.6 }),
+    );
+    mesh.position.set(w.pos[0], 0.4, w.pos[2]);
+    mapGroup.add(mesh);
+    spotMeshes.set(w.id, mesh);
+  }
+  scene.add(mapGroup);
+  mapBoxes = map.boxes.map(toAABB);
+  builtMapIdx = idx;
+}
+
+function setMode(g) {
+  inGulag = g;
+  activeBoxes = g ? gulagBoxes : mapBoxes;
+  if (g) {
+    scene.background = new THREE.Color(GULAG.bg);
+    scene.fog = new THREE.Fog(GULAG.bg, 20, 70);
+  } else {
+    const map = MAPS[builtMapIdx];
+    scene.background = new THREE.Color(map.bg);
+    scene.fog = new THREE.Fog(map.bg, 35, 130);
+  }
+}
+
+function refreshSpots() {
+  for (const [id, mesh] of spotMeshes) mesh.visible = !!available.get(id);
+}
+
+// Adversaires
+function ensureRemote(id) {
+  let r = remotes.get(id);
+  if (r) return r;
+  const group = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.5), new THREE.MeshStandardMaterial({ color: PALETTE[remotes.size % PALETTE.length] }));
+  body.position.y = 0.9;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), new THREE.MeshStandardMaterial({ color: 0xf1d7b5 }));
+  head.position.y = 1.65;
+  group.add(body, head);
+  scene.add(group);
+  r = { group, target: [0, 0, 0], yaw: 0, fresh: true };
+  remotes.set(id, r);
+  return r;
+}
+function remoteBox(r) {
+  const p = r.group.position;
+  return { minx: p.x - 0.4, maxx: p.x + 0.4, miny: p.y, maxy: p.y + 1.8, minz: p.z - 0.4, maxz: p.z + 0.4 };
+}
+
+// Arme en main (vue première personne)
+const gunRoot = new THREE.Group();
+camera.add(gunRoot);
+function buildGun(weapon) {
+  while (gunRoot.children.length) gunRoot.remove(gunRoot.children[0]);
+  const d = GUN_SIZE[weapon];
+  const m = new THREE.Mesh(
+    new THREE.BoxGeometry(d[0], d[1], d[2]),
+    new THREE.MeshStandardMaterial({ color: WEAPONS[weapon].color, metalness: 0.4, roughness: 0.5 }),
+  );
+  m.position.z = -d[2] / 2;
+  gunRoot.add(m);
+}
+
+const tracerMat = new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8 });
+function tracer(from, dir, len) {
+  const to = [from[0] + dir[0] * len, from[1] + dir[1] * len, from[2] + dir[2] * len];
+  const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(...to)]);
+  const line = new THREE.Line(g, tracerMat);
+  scene.add(line);
+  setTimeout(() => { scene.remove(line); g.dispose(); }, 70);
+}
+
+// ---------- Géométrie et collisions ----------
+function rayAABB(o, d, b) {
+  let t0 = 0, t1 = Infinity;
+  const mins = [b.minx, b.miny, b.minz], maxs = [b.maxx, b.maxy, b.maxz];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) {
+      if (o[i] < mins[i] || o[i] > maxs[i]) return null;
+    } else {
+      let a = (mins[i] - o[i]) / d[i], c = (maxs[i] - o[i]) / d[i];
+      if (a > c) [a, c] = [c, a];
+      t0 = Math.max(t0, a);
+      t1 = Math.min(t1, c);
+      if (t0 > t1) return null;
+    }
+  }
+  return t0;
+}
+function nearestHit(o, d, boxes, maxT) {
+  let best = maxT;
+  for (const b of boxes) {
+    const t = rayAABB(o, d, b);
+    if (t !== null && t < best) best = t;
+  }
+  return best;
+}
+function spreadDir(b, s) {
+  const x = b[0] + (Math.random() * 2 - 1) * s;
+  const y = b[1] + (Math.random() * 2 - 1) * s;
+  const z = b[2] + (Math.random() * 2 - 1) * s;
+  const l = Math.hypot(x, y, z);
+  return [x / l, y / l, z / l];
+}
+
+function blocked(x, y, z, boxes) {
+  for (const b of boxes) {
+    if (x + RAD > b.minx && x - RAD < b.maxx && z + RAD > b.minz && z - RAD < b.maxz
+      && y + 0.5 < b.maxy && y + PH > b.miny) return true;
+  }
+  return false;
+}
+function moveH(pos, dx, dz, boxes) {
+  if (!blocked(pos[0] + dx, pos[1], pos[2], boxes)) pos[0] += dx;
+  if (!blocked(pos[0], pos[1], pos[2] + dz, boxes)) pos[2] += dz;
+}
+function groundAt(pos, boxes) {
+  let g = 0;
+  for (const b of boxes) {
+    if (pos[0] + RAD > b.minx && pos[0] - RAD < b.maxx && pos[2] + RAD > b.minz && pos[2] - RAD < b.maxz
+      && b.maxy <= pos[1] + 0.6 && b.maxy > g) g = b.maxy;
+  }
+  return g;
+}
+
+// ---------- Joueur local ----------
+function spawnMe(s, yaw = Math.atan2(s[0], s[2])) {
+  me.pos = [...s];
+  me.vy = 0;
+  me.yaw = yaw;
+  me.pitch = 0;
+  me.hp = 100;
+  me.alive = true;
+  me.hurt = 0;
+  me.slots = [freshPistol(), null];
+  me.active = 0;
+  me.reloadSlot = null;
+  me.wantFire = false;
+  buildGun('pistol');
+}
+
+function switchSlot(i) {
+  if (!me.slots[i]) return;
+  me.active = i;
+  me.reloadSlot = null;
+  buildGun(me.slots[i].weapon);
+}
+
+function startReload() {
+  const slot = me.slots[me.active];
+  if (!slot || me.reloadSlot !== null) return;
+  const w = WEAPONS[slot.weapon];
+  if (slot.mag >= w.mag || slot.res <= 0) return;
+  me.reloadSlot = me.active;
+  me.reloadEnd = performance.now() + w.reload * 1000;
+}
+function finishReload() {
+  const slot = me.slots[me.reloadSlot];
+  me.reloadSlot = null;
+  if (!slot) return;
+  const w = WEAPONS[slot.weapon];
+  const take = Math.min(w.mag - slot.mag, slot.res);
+  slot.mag += take;
+  slot.res -= take;
+}
+
+function fire(now) {
+  const slot = me.slots[me.active];
+  if (!slot || me.reloadSlot !== null) return;
+  const w = WEAPONS[slot.weapon];
+  if (now - me.lastShot < w.rate * 1000) return;
+  if (slot.mag <= 0) { startReload(); return; }
+  me.lastShot = now;
+  slot.mag -= 1;
+  if (!w.auto) me.wantFire = false;
+  gunKick = 0.09;
+
+  const eye = [me.pos[0], me.pos[1] + EYE, me.pos[2]];
+  const base = dirOf(me.yaw, me.pitch);
+  const counts = new Map();
+  let len = w.range, dir0 = base;
+  for (let i = 0; i < w.pellets; i++) {
+    const d = spreadDir(base, w.spread);
+    let tBest = nearestHit(eye, d, activeBoxes, w.range);
+    let who = null;
+    for (const [id, r] of remotes) {
+      const t = rayAABB(eye, d, remoteBox(r));
+      if (t !== null && t < tBest) { tBest = t; who = id; }
+    }
+    if (who) counts.set(who, (counts.get(who) || 0) + 1);
+    if (i === 0) { len = tBest; dir0 = d; }
+  }
+  tracer(eye, dir0, len);
+  if (counts.size) {
+    const [id, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    sendMsg({ type: 'hit', target: id, weapon: slot.weapon, hits: n });
+    $('crosshair').classList.add('hit');
+    setTimeout(() => $('crosshair').classList.remove('hit'), 120);
+  }
+}
+
+function nearestSpot() {
+  let best = null, bestD = PICK_RANGE2;
+  for (const w of spotDefs) {
+    if (!available.get(w.id)) continue;
+    const dx = w.pos[0] - me.pos[0], dz = w.pos[2] - me.pos[2];
+    const d = dx * dx + dz * dz;
+    if (d < bestD) { bestD = d; best = w; }
+  }
+  return best;
+}
+
+function tryPickup() {
+  if (phase !== 'play' || !me.alive || inGulag) return;
+  const w = nearestSpot();
+  if (w) sendMsg({ type: 'pickup', id: w.id });
+}
+
+function updateLocal(dt, now) {
+  const locked = document.pointerLockElement === canvas;
+  if (locked && !chatOpen && me.alive) {
+    const f = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+    const s = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    let mx = 0, mz = 0;
+    if (f || s) {
+      mx = -Math.sin(me.yaw) * f + Math.cos(me.yaw) * s;
+      mz = -Math.cos(me.yaw) * f - Math.sin(me.yaw) * s;
+      const len = Math.hypot(mx, mz);
+      mx /= len;
+      mz /= len;
+    }
+    const speed = (keys.ShiftLeft || keys.ShiftRight) ? 8.5 : 5.5;
+    moveH(me.pos, mx * speed * dt, mz * speed * dt, activeBoxes);
+    if (keys.Space && me.onGround) me.vy = JUMP;
+    if (me.reloadSlot !== null && now >= me.reloadEnd) finishReload();
+    if (me.wantFire) fire(now);
+  }
+  me.vy -= GRAV * dt;
+  me.pos[1] += me.vy * dt;
+  const g = groundAt(me.pos, activeBoxes);
+  if (me.pos[1] <= g) { me.pos[1] = g; me.vy = 0; me.onGround = true; }
+  else me.onGround = false;
+}
+
+function updateRemotes(dt) {
+  const k = 1 - Math.exp(-dt * 12);
+  for (const r of remotes.values()) {
+    const p = r.group.position;
+    p.x += (r.target[0] - p.x) * k;
+    p.y += (r.target[1] - p.y) * k;
+    p.z += (r.target[2] - p.z) * k;
+    r.group.rotation.y = r.yaw;
+  }
+}
+
+function updateView(dt) {
+  camera.position.set(me.pos[0], me.pos[1] + EYE, me.pos[2]);
+  camera.rotation.set(me.pitch, me.yaw, 0);
+  gunKick = Math.max(0, gunKick - dt * 0.8);
+  gunRoot.position.set(GUN_POS[0], GUN_POS[1], GUN_POS[2] + gunKick);
+  me.hurt = Math.max(0, me.hurt - dt * 1.5);
+  $('hurt').style.opacity = me.hurt;
+}
+
+const fmt = (sec) => `${String(Math.floor(sec / 60))}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+function updateHud(now) {
+  const left = roundEndsAt ? Math.max(0, (roundEndsAt - now) / 1000) : 0;
+  $('timer').textContent = roundEndsAt ? fmt(left) : '';
+  $('score').textContent = `Toi ${myKills} – ${oppKills} Adv.`;
+  $('hp').style.width = `${Math.max(0, me.hp)}%`;
+  const slot = me.slots[me.active];
+  $('weapon').textContent = !slot ? ''
+    : me.reloadSlot !== null ? `${WEAPONS[slot.weapon].name} — rechargement…`
+      : `${WEAPONS[slot.weapon].name}   ${slot.mag} / ${slot.res}`;
+  const near = !inGulag && me.alive ? nearestSpot() : null;
+  $('prompt').textContent = near ? `[E] Ramasser ${WEAPONS[near.weapon].name}` : '';
+  const locked = document.pointerLockElement === canvas;
+  $('hint').classList.toggle('hidden', locked || chatOpen);
+}
+
+// ---------- Messages serveur ----------
+function startRound(m) {
+  if (m.round === 1) { myKills = 0; oppKills = 0; }
+  if (builtMapIdx !== m.mapIdx) buildMap(m.mapIdx);
+  available = new Map(Object.entries(m.weapons));
+  refreshSpots();
+  for (const [id, s] of Object.entries(m.spawns)) {
+    if (id === myId) continue;
+    const r = ensureRemote(id);
+    r.group.position.set(s[0], s[1], s[2]);
+    r.target = [...s];
+    r.fresh = false;
+  }
+  setMode(false);
+  spawnMe(m.spawns[myId]);
+  phase = 'play';
+  roundEndsAt = performance.now() + m.remainingMs;
+  $('round').textContent = `Manche ${m.round}/${m.rounds} · ${MAPS[m.mapIdx].name}`;
+  showOnly('hud');
+  banner(`Manche ${m.round}/${m.rounds} — ${MAPS[m.mapIdx].name}`, 3500);
+}
+
+function onKill(m) {
+  if (m.killer === myId) myKills++;
+  else oppKills++;
+  if (m.victim === myId) {
+    me.alive = false;
+    banner('Éliminé ! Direction la goulag…', 4000);
+  }
+  feed(`${esc(m.killerName)} ➜ ${esc(m.victimName)}`);
+}
+
+function onGulagStart(m) {
+  if (m.a !== myId && m.b !== myId) return;
+  setMode(true);
+  const s = m.spawns[myId];
+  spawnMe(s, s[0] < GULAG.center[0] ? -Math.PI / 2 : Math.PI / 2);
+  banner('LA GOULAG — 1 contre 1 !', 4000);
+}
+
+function onGulagEnd(m) {
+  if (!inGulag) return;
+  setMode(false);
+  spawnMe(m.spawns[myId]);
+  banner(
+    m.winner === myId ? 'Duel gagné ! Retour sur la carte'
+      : m.winner ? 'Duel perdu… retour sur la carte'
+        : 'Temps écoulé : retour sur la carte',
+    3500,
+  );
+}
+
+function onRoundEnd(m) {
+  phase = 'between';
+  roundEndsAt = 0;
+  if (inGulag) setMode(false);
+  me.wantFire = false;
+  document.exitPointerLock();
+  $('endTitle').textContent = `Manche ${m.round}/${m.rounds} terminée`;
+  $('endBody').innerHTML = scoreTable(m.scores) + '<p class="hint">Prochaine manche dans quelques secondes…</p>';
+  $('endBtn').classList.add('hidden');
+  showOnly('endscreen');
+}
+
+function onMatchEnd(m) {
+  phase = 'end';
+  roundEndsAt = 0;
+  if (inGulag) setMode(false);
+  me.wantFire = false;
+  document.exitPointerLock();
+  $('endTitle').textContent = m.winner ? `${m.winner} remporte la partie !` : 'Égalité !';
+  $('endBody').innerHTML = scoreTable(m.scores);
+  $('endBtn').textContent = 'Retour au salon';
+  $('endBtn').classList.remove('hidden');
+  showOnly('endscreen');
+}
+
+function handle(m) {
+  switch (m.type) {
+    case 'joined':
+      myId = m.id;
+      roomCode = m.room;
+      history.replaceState(null, '', `/?room=${roomCode}`);
+      phase = 'lobby';
+      showOnly('lobby');
+      break;
+    case 'error':
+      if (phase === 'menu') $('menuErr').textContent = m.msg;
+      else banner(m.msg, 3500);
+      break;
+    case 'lobby':
+      lobbyPlayers = m.players;
+      if (phase === 'play' || phase === 'between') leaveToLobby();
+      else if (phase === 'lobby') renderLobby();
+      break;
+    case 'abandon':
+      banner(`${m.name} a quitté la partie.`, 4000);
+      leaveToLobby();
+      break;
+    case 'round': startRound(m); break;
+    case 'pos': {
+      const r = ensureRemote(m.id);
+      r.target = m.p;
+      r.yaw = m.yaw;
+      if (r.fresh) { r.group.position.set(m.p[0], m.p[1], m.p[2]); r.fresh = false; }
+      break;
+    }
+    case 'hp':
+      if (m.id === myId) {
+        if (m.hp < me.hp) me.hurt = 0.5;
+        me.hp = m.hp;
+        if (m.hp <= 0) me.alive = false;
+      }
+      break;
+    case 'kill': onKill(m); break;
+    case 'gulagStart': onGulagStart(m); break;
+    case 'gulagEnd': onGulagEnd(m); break;
+    case 'pickupOk':
+      me.slots[1] = { weapon: m.weapon, mag: WEAPONS[m.weapon].mag, res: WEAPONS[m.weapon].reserve };
+      switchSlot(1);
+      banner(`Arme trouvée : ${WEAPONS[m.weapon].name}`, 2500);
+      break;
+    case 'weapon':
+      available.set(m.id, m.available);
+      refreshSpots();
+      break;
+    case 'roundEnd': onRoundEnd(m); break;
+    case 'matchEnd': onMatchEnd(m); break;
+    case 'chat': chatLine(m.name, m.text); break;
+  }
+}
+
+function connect(onOpen) {
+  if (ws) ws.close();
+  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws = socket;
+  socket.onopen = onOpen;
+  socket.onmessage = (e) => handle(JSON.parse(e.data));
+  socket.onclose = () => {
+    if (ws === socket && phase !== 'menu') banner('Connexion perdue. Recharge la page.', 60000);
+  };
+}
+
+// ---------- Menu ----------
+function readName() {
+  const n = $('name').value.trim().slice(0, 16) || 'Joueur';
+  localStorage.setItem('fpsName', n);
+  return n;
+}
+
+$('name').value = localStorage.getItem('fpsName') || '';
+const urlRoom = new URLSearchParams(location.search).get('room');
+if (urlRoom) $('roomInput').value = urlRoom.toUpperCase();
+
+$('create').onclick = () => {
+  myName = readName();
+  connect(() => sendMsg({ type: 'join', room: '', name: myName }));
+};
+$('join').onclick = () => {
+  const code = $('roomInput').value.trim().toUpperCase();
+  if (!code) { $('menuErr').textContent = 'Entre le code du salon.'; return; }
+  myName = readName();
+  connect(() => sendMsg({ type: 'join', room: code, name: myName }));
+};
+$('copy').onclick = () => {
+  navigator.clipboard?.writeText($('link').value);
+  $('copy').textContent = 'Copié !';
+  setTimeout(() => { $('copy').textContent = 'Copier'; }, 1500);
+};
+$('ready').onclick = () => sendMsg({ type: 'ready' });
+$('endBtn').onclick = () => { if (phase === 'end') leaveToLobby(); };
+
+// ---------- Clavier / souris ----------
+function openChat() {
+  if (phase !== 'play') return;
+  chatOpen = true;
+  for (const k in keys) delete keys[k];
+  me.wantFire = false;
+  document.exitPointerLock();
+  $('chatInput').classList.remove('hidden');
+  $('chatInput').focus();
+}
+function closeChat() {
+  chatOpen = false;
+  $('chatInput').classList.add('hidden');
+  $('chatInput').blur();
+}
+$('chatInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const t = e.target.value.trim();
+    if (t) sendMsg({ type: 'chat', text: t });
+    e.target.value = '';
+    closeChat();
+  } else if (e.key === 'Escape') {
+    e.target.value = '';
+    closeChat();
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if (chatOpen) return;
+  if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); openChat(); return; }
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === 'KeyR') startReload();
+  else if (e.code === 'KeyE') tryPickup();
+  else if (e.code === 'Digit1') switchSlot(0);
+  else if (e.code === 'Digit2') switchSlot(1);
+});
+window.addEventListener('keyup', (e) => { delete keys[e.code]; });
+
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button !== 0) return;
+  if (document.pointerLockElement !== canvas) {
+    if (phase === 'play' && !chatOpen) canvas.requestPointerLock();
+    return;
+  }
+  me.wantFire = true;
+});
+window.addEventListener('mouseup', () => { me.wantFire = false; });
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  me.yaw -= e.movementX * 0.0022;
+  me.pitch = Math.max(-1.45, Math.min(1.45, me.pitch - e.movementY * 0.0022));
+});
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement !== canvas) me.wantFire = false;
+});
+
+// ---------- Boucle ----------
+let last = performance.now();
+let lastSend = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (phase === 'play') {
+    updateLocal(dt, now);
+    updateRemotes(dt);
+    if (now - lastSend > SEND_EVERY) {
+      lastSend = now;
+      sendMsg({ type: 'move', p: me.pos.map((v) => +v.toFixed(2)), yaw: me.yaw, pitch: me.pitch });
+    }
+    updateHud(now);
+  }
+  for (const m of spotMeshes.values()) m.rotation.y += dt * 1.5;
+  updateView(dt);
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(frame);
