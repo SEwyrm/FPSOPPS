@@ -68,8 +68,8 @@ Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec se
 
 ## Limites connues (v0.1)
 
-- Le serveur fait confiance aux positions envoyées par le client (pas de contrôle anti-triche).
-- Pas de modèles 3D ni de sons pour l'instant : les joueurs sont des boîtes colorées.
+- Les déplacements sont désormais filtrés côté serveur (vitesse maximale, téléportations, limites de carte et collisions simples). Les tirs sont recalculés côté serveur avec cadence, portée, angle et ligne de vue. Ce n'est pas encore un anti-triche complet : la simulation physique et les munitions ne sont pas entièrement autoritaires.
+- Les tirs et rechargements disposent maintenant de sons synthétisés dans le navigateur, avec recul visuel et flash de bouche. Les joueurs et armes restent des modèles procéduraux simples : les modèles GLTF, les animations de personnages et le sound design avancé restent à intégrer.
 - Pas encore de mode bot solo.
 
 ## Idées pour la suite
