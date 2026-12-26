@@ -4,6 +4,7 @@ import { MAPS, WEAPONS, GULAG } from './shared/maps.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createGameCore } from './shared/game-core.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const EYE = 1.6, PH = 1.75, RAD = 0.35;
 const GRAV = 24, JUMP = 8.5;
@@ -149,7 +150,7 @@ function grime(g, s, alpha) {
 }
 const TEXTURES = {
   wallpaper: () => canvasTex((g, s) => {
-    g.fillStyle = '#7d5c45'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#6a5040'; g.fillRect(0, 0, s, s);
     for (const [x, y] of [[64, 64], [192, 64], [64, 192], [192, 192]]) {
       g.fillStyle = 'rgba(40,22,14,0.8)'; g.beginPath(); g.ellipse(x, y, 26, 40, 0, 0, Math.PI * 2); g.fill();
       g.strokeStyle = 'rgba(20,10,6,0.9)'; g.lineWidth = 3; g.stroke();
@@ -192,6 +193,30 @@ function texFor(kind) {
   if (!TEX_CACHE[kind]) TEX_CACHE[kind] = TEXTURES[kind]();
   return TEX_CACHE[kind];
 }
+// Regroupe les boîtes par matériau : quelques meshes au lieu de centaines (indispensable sur mobile)
+function addBatched(group, list) {
+  const batches = new Map();
+  for (const b of list) {
+    const key = `${b.tex || ''}|${b.c}`;
+    if (!batches.has(key)) batches.set(key, []);
+    const geo = boxGeo.clone();
+    geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...b.p), new THREE.Quaternion(), new THREE.Vector3(...b.s)));
+    if (b.tex) {
+      const uv = geo.attributes.uv, ru = Math.max(b.s[0], b.s[2]) / 1.2, rv = b.s[1] / 1.2;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);
+    }
+    batches.get(key).push({ geo, b });
+  }
+  for (const items of batches.values()) {
+    const { b } = items[0];
+    const geometry = mergeGeometries(items.map((i) => i.geo), false);
+    const mat = b.tex
+      ? new THREE.MeshStandardMaterial({ color: b.c, map: texFor(b.tex), roughness: 0.9 })
+      : new THREE.MeshStandardMaterial({ color: b.c, roughness: 0.9 });
+    group.add(new THREE.Mesh(geometry, mat));
+  }
+}
+
 // Tache de sang : silhouette transparente, coulures sombres
 function bloodTex(seed) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 320;
@@ -284,8 +309,8 @@ function buildMap(idx) {
     l.position.set(x, y, z);
     mapGroup.add(l);
   }
-  map.boxes.forEach((b) => addBox(mapGroup, b));
-  (map.decor || []).forEach((b) => addBox(mapGroup, b));
+  addBatched(mapGroup, map.boxes);
+  addBatched(mapGroup, map.decor || []);
   for (const d of map.decals || []) {
     const mat = new THREE.MeshStandardMaterial({ map: bloodTex(d.seed), transparent: true, alphaTest: 0.05, roughness: 0.5, side: THREE.DoubleSide, depthWrite: false });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mat);
@@ -428,6 +453,7 @@ function attachCharacter(r) {
   model.rotation.y = Math.PI; // le modèle regarde vers l'avant du jeu (-Z)
   r.group.clear();
   r.group.add(model);
+  model.traverse((o) => { if (!r.hand && /RightHand$/.test(o.name)) r.hand = o; });
   // Taille fixe : on mesure le modèle à l'échelle 1 puis on le règle sur REMOTE_HEIGHT
   model.updateMatrixWorld(true);
   const h0 = new THREE.Box3().setFromObject(model);
@@ -435,12 +461,35 @@ function attachCharacter(r) {
   model.updateMatrixWorld(true);
   const h1 = new THREE.Box3().setFromObject(model);
   model.position.y = -(h1.min.y - r.group.position.y); // pieds posés au sol
+  r.modelScale = model.scale.x;
   r.model = model;
   r.mixer = new THREE.AnimationMixer(model);
   r.actions = {};
-  for (const clip of characterGltf.animations) r.actions[clip.name] = r.mixer.clipAction(clip);
+  for (const clip of characterGltf.animations) {
+    // Pas de mouvement de racine dans l'animation : la position vient du serveur
+    clip.tracks = clip.tracks.filter((t) => !/Hips\.position$/.test(t.name));
+    r.actions[clip.name] = r.mixer.clipAction(clip);
+  }
   r.current = null;
   playAnim(r, 'Idle');
+  if (r.weapon) setRemoteWeapon(r, r.weapon);
+}
+// Réglage de la prise en main de l'arme adverse (position et rotation dans la main)
+const REMOTE_GUN_POS = [0, 0, 0];
+function setRemoteWeapon(r, weapon) {
+  r.weapon = weapon;
+  if (!r.hand || !WEAPONS[weapon]) return;
+  if (r.gun) r.hand.remove(r.gun);
+  const gun = makeGunModel(weapon);
+  gun.scale.setScalar(1.35 / r.modelScale); // un peu plus gros que nature : lisible à distance sur mobile
+  gun.position.set(...REMOTE_GUN_POS);
+  r.hand.add(gun);
+  r.gun = gun;
+  // Le canon suit l'orientation du personnage (vers l'avant), quelle que soit la rotation de la main
+  r.group.updateMatrixWorld(true);
+  const handQ = r.hand.getWorldQuaternion(new THREE.Quaternion());
+  const groupQ = r.group.getWorldQuaternion(new THREE.Quaternion());
+  gun.quaternion.copy(handQ.invert().multiply(groupQ));
 }
 function playAnim(r, name) {
   const key = Object.keys(r.actions || {}).find((k) => k.toLowerCase().includes(name.toLowerCase()));
@@ -479,13 +528,12 @@ const muzzle = new THREE.Mesh(
 const gunLight = new THREE.PointLight(0xfff2dd, 1.4, 2.5, 1.5);
 gunLight.position.set(0.25, 0.1, -0.3);
 camera.add(gunLight);
-function buildGun(weapon) {
-  while (gunRoot.children.length) gunRoot.remove(gunRoot.children[0]);
+function gunParts(weapon, root) {
   const mat = (c, r = 0.45, m = 0.5) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
   const polymer = mat(0x2a2e33, 0.7, 0.1), steel = mat(0xa7aeb6, 0.3, 0.9), wood = mat(0x6a4426, 0.75, 0.05);
   const accent = mat(WEAPONS[weapon].color, 0.4, 0.4), dark = mat(0x111418, 0.2, 0.8);
-  const P = (sx, sy, sz, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); gunRoot.add(o); return o; };
-  const C = (r, len, x, y, z, m) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); gunRoot.add(o); return o; };
+  const P = (sx, sy, sz, x, y, z, m) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); o.position.set(x, y, z); root.add(o); return o; };
+  const C = (r, len, x, y, z, m) => { const o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); root.add(o); return o; };
   switch (weapon) {
     case 'pistol':
       P(0.075, 0.1, 0.3, 0, 0, -0.16, polymer);
@@ -517,9 +565,14 @@ function buildGun(weapon) {
       P(0.06, 0.16, 0.08, 0, -0.14, -0.08, polymer);
       break;
   }
+}
+function buildGun(weapon) {
+  while (gunRoot.children.length) gunRoot.remove(gunRoot.children[0]);
+  gunParts(weapon, gunRoot);
   gunRoot.add(muzzle);
   muzzle.position.set(0, 0.02, GUN_TIP[weapon]);
 }
+function makeGunModel(weapon) { const g = new THREE.Group(); gunParts(weapon, g); return g; }
 
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8 });
 // Traînée de balle : fin cylindre lumineux, visible de loin (une ligne 1 px ne se voit pas)
@@ -1015,6 +1068,7 @@ function handle(m) {
       const r = ensureRemote(m.id);
       r.target = m.p;
       r.yaw = m.yaw;
+      if (m.w && m.w !== r.weapon) setRemoteWeapon(r, m.w);
       if (r.fresh) { r.group.position.set(m.p[0], m.p[1], m.p[2]); r.fresh = false; }
       break;
     }
@@ -1311,7 +1365,7 @@ function frame(now) {
     updateRemotes(dt);
     if (now - lastSend > SEND_EVERY) {
       lastSend = now;
-      sendMsg({ type: 'move', p: me.pos.map((v) => +v.toFixed(2)), yaw: me.yaw, pitch: me.pitch });
+      sendMsg({ type: 'move', p: me.pos.map((v) => +v.toFixed(2)), yaw: me.yaw, pitch: me.pitch, w: me.slots[me.active]?.weapon });
     }
     updateHud(now);
   }

@@ -179,7 +179,8 @@ function handleReady(room, p) {
 function startMatch(room) {
   for (const p of room.players.values()) { p.kills = 0; p.gulagWins = 0; }
   room.round = 0;
-  room.mapOrder = shuffle(MAPS.map((_, i) => i)).slice(0, ROUNDS);
+  const order = shuffle(MAPS.map((_, i) => i));
+  room.mapOrder = Array.from({ length: ROUNDS }, (_, i) => order[i % order.length]);
   startRound(room);
 }
 
@@ -399,7 +400,8 @@ function handleMove(room, p, msg) {
   p.yaw = Number.isFinite(msg.yaw) ? Math.atan2(Math.sin(msg.yaw), Math.cos(msg.yaw)) : p.yaw;
   p.pitch = Number.isFinite(msg.pitch) ? Math.max(-1.45, Math.min(1.45, msg.pitch)) : p.pitch;
   p.lastMoveAt = now;
-  everyone(room, { type: 'pos', id: p.id, p: v, yaw: p.yaw, pitch: p.pitch }, p.id);
+  if (typeof msg.w === 'string' && WEAPONS[msg.w]) p.weapon = msg.w;
+  everyone(room, { type: 'pos', id: p.id, p: v, yaw: p.yaw, pitch: p.pitch, w: p.weapon || null }, p.id);
 }
 
 function handleChat(room, p, msg) {

@@ -107,12 +107,12 @@ function makeHouseMap() {
     floorTex: 'planks',
     ceilingTex: 'plaster',
     size: 16,
-    fog: [14, 60],
+    fog: [25, 90],
     // Lumière d'ambiance rouge, sombre et chaude (comme les couloirs de Celulle9)
-    hemi: { color: 0x6a3030, ground: 0x1a0a08, intensity: 0.35 },
+    hemi: { color: 0xb89a8a, ground: 0x4a3a33, intensity: 1.15 },
     sun: 0,
-    lampColor: 0xff5a2a,
-    lampIntensity: 16,
+    lampColor: 0xffc090,
+    lampIntensity: 34,
     // Taches de sang sur les murs (plans transparents, à hauteur des yeux)
     decals: [
       { x: -7.87, y: 1.4, z: 2.8, ry: Math.PI / 2, w: 0.9, h: 1.2, seed: 2 },
@@ -121,7 +121,7 @@ function makeHouseMap() {
       { x: 5.8, y: 1.45, z: 7.87, ry: Math.PI, w: 0.9, h: 1.15, seed: 16 },
     ],
     // Plafonniers chauds, placés par pièce, plus une lampe sur la console de l'entrée
-    lamps: [[-4.8, 2.7, 4], [-4.8, 2.7, -4], [0, 2.7, 5], [0, 2.7, -3], [4.8, 2.7, 4], [4.8, 2.7, -4], [1.25, 1.2, 6.2]],
+    lamps: [[-4.8, 2.7, 0.5], [4.8, 2.7, -1], [0, 2.7, 4.5], [0, 2.7, -4]],
     ceiling: 3.1,
     boxes,
     decor,
@@ -136,7 +136,7 @@ function makeHouseMap() {
   };
 }
 
-export const MAPS = [
+const ALL_MAPS = [
   {
     id: 'usine',
     name: 'Usine abandonnée',
@@ -250,7 +250,8 @@ export const MAPS = [
   }
 ];
 
-MAPS.push(makeHouseMap());
+// Maps jouables : seule la maison de Celulle9 est active pour l'instant (les autres restent dans ALL_MAPS)
+export const MAPS = [makeHouseMap()];
 
 // Goulag : petite arène 1 contre 1, loin des cartes (coordonnées absolues)
 export const GULAG = {
