@@ -19,9 +19,9 @@ export function border(half, cx = 0, cz = 0, h = 5, t = 1, c = 0x4b5058) {
   ];
 }
 
-// Map "Maison" : la maison de CELLULE9A (rez-de-chaussée, 16 x 16 m), reprise dans son plan
-// (entrée, salon, cuisine, couloir central, bureau, chambre), sans le monstre ni les marques
-// d'horreur, et éclairée par des plafonniers. Serveur et navigateur utilisent les mêmes données.
+// Map "Maison" : rez-de-chaussée de la maison de Celulle9, reproduit à partir de world.js
+// (mêmes murs, ouvertures, pièces et meubles). Sans le fantôme ni les marques de sang.
+// Les murs sont des boîtes qui collisionnent ; le décor (tapis, carrelage, cadres) ne collisionne pas.
 function wallSeg(x1, z1, x2, z2, c, h = 3, t = 0.2) {
   return { p: [(x1 + x2) / 2, h / 2, (z1 + z2) / 2], s: [Math.abs(x2 - x1) || t, h, Math.abs(z2 - z1) || t], c };
 }
@@ -29,62 +29,80 @@ function wallSeg(x1, z1, x2, z2, c, h = 3, t = 0.2) {
 function fx(x, y0, z, sx, sy, sz, c) {
   return { p: [x, y0 + sy / 2, z], s: [sx, sy, sz], c };
 }
+function deco(x, y, z, sx, sy, sz, c) {
+  return { p: [x, y, z], s: [sx, sy, sz], c };
+}
 function makeHouseMap() {
-  const W = 0x6b5f52;     // murs
-  const WOOD = 0x5b3a27, DARK = 0x2a1d15, CHAIR = 0x4a3322, CAB = 0x3b2a20;
+  const EXT = 0x47443b, HALL = 0x59513f, SALON = 0x5a3633, KITCHEN = 0x59604f, STUDY = 0x33473f, BED = 0x4a5060;
+  const WOOD = 0x5b3a27, DARK = 0x1b120d, CAB = 0x3b2a20, STONE = 0x6b655c, GREEN = 0x2d4034;
+  const WHITE = 0xb9b4a4, SHEET = 0x8d897c, BLUE = 0x25364e, CLOTH = 0x54262a, BRASS = 0x9b7a45;
   const boxes = [
-    // Enveloppe : nord plein, sud avec l'entrée (ouverture centrale de 1,4 m)
-    wallSeg(-8, -8, 8, -8, W), wallSeg(-8, -8, -8, 8, W), wallSeg(8, -8, 8, 8, W),
-    wallSeg(-8, 8, -0.7, 8, W), wallSeg(0.7, 8, 8, 8, W),
-    // Cloisons est-ouest (couloir central, portes salon/cuisine/bureau/chambre)
-    wallSeg(-8, 0, -1.7, 0, W), wallSeg(1.7, 0, 8, 0, W),
-    // Cloisons nord-sud du couloir, avec les ouvertures des portes
-    wallSeg(-1.7, -8, -1.7, -4.65, W), wallSeg(-1.7, -3.35, -1.7, 0, W),
-    wallSeg(-1.7, 0, -1.7, 3.35, W), wallSeg(-1.7, 4.65, -1.7, 8, W),
-    wallSeg(1.7, -8, 1.7, -4.65, W), wallSeg(1.7, -3.35, 1.7, 0, W),
-    wallSeg(1.7, 0, 1.7, 3.35, W), wallSeg(1.7, 4.65, 1.7, 8, W),
-    // Salon : cheminée, canapé, table basse, horloge, piano, bibliothèque
-    fx(-7.7, 0, 1.9, 0.5, 1.4, 1.8, 0x6b655c),
-    fx(-4.6, 0, 5.9, 2.2, 0.5, 0.9, 0x54262a),
-    fx(-4.6, 0.5, 6.28, 2.2, 0.6, 0.24, 0x54262a),
+    // Enveloppe (l'entrée sud est ouverte, la porte de la cave au nord reste fermée)
+    wallSeg(-8, 0, -8, 8, SALON), wallSeg(-8, -8, -8, 0, KITCHEN),
+    wallSeg(8, 0, 8, 8, STUDY), wallSeg(8, -8, 8, 0, BED),
+    wallSeg(-8, 8, -1.7, 8, SALON), wallSeg(-1.7, 8, -0.7, 8, HALL),
+    wallSeg(0.7, 8, 1.7, 8, HALL), wallSeg(1.7, 8, 8, 8, STUDY),
+    wallSeg(-8, -8, 8, -8, EXT),
+    // Cloisons est-ouest : entre cuisine/salon et chambre/bureau
+    wallSeg(-8, 0, -1.7, 0, KITCHEN), wallSeg(1.7, 0, 8, 0, BED),
+    // Cloisons nord-sud du couloir, avec les ouvertures des portes (salon/bureau à z=4, cuisine/chambre à z=-4)
+    wallSeg(-1.7, 0, -1.7, 3.35, SALON), wallSeg(-1.7, 4.65, -1.7, 8, SALON),
+    wallSeg(-1.7, -8, -1.7, -4.65, KITCHEN), wallSeg(-1.7, -3.35, -1.7, 0, KITCHEN),
+    wallSeg(1.7, 0, 1.7, 3.35, STUDY), wallSeg(1.7, 4.65, 1.7, 8, STUDY),
+    wallSeg(1.7, -8, 1.7, -4.65, BED), wallSeg(1.7, -3.35, 1.7, 0, BED),
+    // Linteaux au-dessus des portes
+    deco(-1.7, 2.7, 4, 0.2, 0.6, 1.3, HALL), deco(-1.7, 2.7, -4, 0.2, 0.6, 1.3, HALL),
+    deco(1.7, 2.7, 4, 0.2, 0.6, 1.3, HALL), deco(1.7, 2.7, -4, 0.2, 0.6, 1.3, HALL),
+    // Salon : cheminée (manteau en décor), canapé, table basse, grande horloge, piano et son tabouret, étagère
+    fx(-7.7, 0, 1.9, 0.5, 1.4, 1.8, STONE),
+    fx(-4.6, 0, 5.9, 2.2, 0.5, 0.9, CLOTH), fx(-4.6, 0.5, 6.28, 2.2, 0.7, 0.24, CLOTH),
+    fx(-5.75, 0, 5.9, 0.2, 0.5, 0.9, CLOTH), fx(-3.45, 0, 5.9, 0.2, 0.5, 0.9, CLOTH),
     fx(-4.6, 0, 4.5, 1.1, 0.4, 0.6, DARK),
     fx(-5.6, 0, 0.42, 0.8, 2.6, 0.5, WOOD),
-    fx(-3.4, 0, 0.43, 1.6, 1.3, 0.45, 0x141414),
+    fx(-3.4, 0, 0.5, 1.65, 1.3, 0.8, 0x141414), fx(-3.4, 0, 1.35, 0.46, 0.85, 0.46, WOOD),
     fx(-7.72, 0, 6.6, 0.4, 2.3, 1.7, CAB),
-    // Cuisine : plan de travail, placards, frigo, table et chaises
-    fx(-4.6, 0, -7.6, 4.2, 0.9, 0.65, 0x495241),
-    fx(-5.3, 1.55, -7.75, 2.4, 0.7, 0.4, 0x495241),
-    fx(-7.4, 0, -7.3, 0.9, 2, 0.9, 0xd9d6cc),
+    // Cuisine : plan de travail, placards hauts, frigo, table et chaises
+    fx(-4.6, 0, -7.6, 4.2, 0.9, 0.65, GREEN), fx(-4.6, 0.9, -7.6, 4.3, 0.06, 0.72, STONE),
+    fx(-5.3, 1.55, -7.75, 2.4, 0.7, 0.4, GREEN),
+    fx(-7.4, 0, -7.3, 0.9, 2, 0.9, WHITE),
     fx(-4.7, 0, -3.6, 1.9, 0.8, 1.2, WOOD),
-    fx(-5.3, 0, -4.5, 0.46, 0.6, 0.46, CHAIR),
-    fx(-4.1, 0, -4.5, 0.46, 0.6, 0.46, CHAIR),
-    fx(-4.7, 0, -2.7, 0.46, 0.6, 0.46, CHAIR),
-    // Entrée : petite console
+    fx(-5.3, 0, -4.5, 0.46, 0.85, 0.46, WOOD), fx(-4.1, 0, -4.5, 0.46, 0.85, 0.46, WOOD), fx(-4.7, 0, -2.7, 0.46, 0.85, 0.46, WOOD),
+    // Entrée : console, tapis du couloir (décor)
     fx(1.25, 0, 6.4, 0.5, 0.8, 0.9, WOOD),
     // Bureau : bureau, fauteuil, bibliothèques
-    fx(5.4, 0, 5.6, 2, 0.8, 1, DARK),
-    fx(5.4, 0, 6.5, 0.46, 0.6, 0.46, CHAIR),
-    fx(3.6, 0, 7.72, 1.6, 2.3, 0.4, CAB),
-    fx(5.5, 0, 7.72, 1.6, 2.3, 0.4, CAB),
-    fx(7.72, 0, 1.6, 0.4, 2.3, 1.6, CAB),
-    fx(5.2, 0, 0.3, 1.6, 2.3, 0.4, CAB),
-    // Chambre : lit, armoire, banc
-    fx(6.6, 0, -6.6, 1.5, 0.6, 2.2, WOOD),
-    fx(6.6, 0.6, -6.55, 1.4, 0.2, 2.05, 0x8d897c),
-    fx(6.6, 0, -7.75, 1.55, 1, 0.1, WOOD),
-    fx(2.3, 0, -7.55, 1, 1.8, 0.7, CAB),
-    fx(2.6, 0, -1, 0.9, 0.45, 0.6, 0x2d4034),
+    fx(5.4, 0, 5.6, 2, 0.8, 1, DARK), fx(5.4, 0, 6.5, 0.46, 0.85, 0.46, WOOD),
+    fx(3.6, 0, 7.8, 1.6, 2.3, 0.4, CAB), fx(5.5, 0, 7.8, 1.6, 2.3, 0.4, CAB),
+    fx(7.7, 0, 1.6, 0.4, 2.3, 1.6, CAB), fx(5.2, 0, 0.3, 1.6, 2.3, 0.4, CAB),
+    // Chambre d'enfant : lit, tête de lit, armoire, coffre à jouets
+    fx(6.6, 0, -6.6, 1.5, 0.6, 2.2, WOOD), fx(6.6, 0.6, -6.55, 1.4, 0.2, 2.05, SHEET),
+    fx(6.6, 0.4, -7.75, 1.55, 1, 0.1, WOOD),
+    fx(2.3, 0, -7.55, 1, 1.8, 0.7, WOOD),
+    fx(2.6, 0, -1, 0.9, 0.45, 0.6, GREEN),
+  ];
+  const decor = [
+    // Carrelage de la cuisine, tapis du salon et du couloir
+    deco(-4.85, 0.005, -4, 6.3, 0.01, 8, 0x7d786c),
+    deco(0, 0.012, 0, 1.5, 0.012, 14, CLOTH),
+    deco(-4.6, 0.01, 4.6, 3, 0.012, 3, GREEN),
+    // Cadres du couloir, cadre du miroir, plafonnier de la chambre
+    deco(-1.6, 1.75, 1.5, 0.05, 0.9, 0.72, BRASS), deco(1.6, 1.75, -1.3, 0.05, 0.9, 0.72, BRASS),
+    deco(-1.6, 1.75, -6.3, 0.05, 0.9, 0.72, BRASS), deco(1.6, 1.75, 1.6, 0.05, 0.9, 0.72, BRASS),
+    deco(4.5, 1.55, -7.9, 1.15, 1.85, 0.08, BRASS),
+    // Mantel de la cheminée et calendrier de la cuisine
+    deco(-7.62, 1.45, 1.9, 0.68, 0.1, 2.1, DARK), deco(-2.95, 1.7, -0.2, 0.02, 0.75, 0.6, 0xd6cdb2),
   ];
   return {
     id: 'maison',
-    name: 'Maison CELLULE9A',
+    name: 'Maison (Celulle9)',
     bg: 0x0a0a0c,
     floor: 0x4c3424,
     size: 16,
     fog: [30, 90],
-    lamps: [[-4.5, 2.8, 2.5], [-4.5, 2.8, -4], [0, 2.8, -3], [0, 2.8, 4], [4.5, 2.8, 4], [4.5, 2.8, -4]],
+    // Plafonniers chauds, placés par pièce, plus une lampe sur la console de l'entrée
+    lamps: [[-4.8, 2.7, 4], [-4.8, 2.7, -4], [0, 2.7, 5], [0, 2.7, -3], [4.8, 2.7, 4], [4.8, 2.7, -4], [1.25, 1.2, 6.2]],
     ceiling: 3.1,
     boxes,
+    decor,
     spawns: [[-6.5, 0, -3.5], [6.3, 0, 2.5], [-6.5, 0, 6.5], [4.2, 0, -3.5]],
     weapons: [
       { id: 'maison-1', pos: [-6.6, 0, -1.2], weapon: 'smg' },

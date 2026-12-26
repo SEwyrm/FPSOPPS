@@ -110,3 +110,6 @@ button{cursor:pointer;touch-action:manipulation}
   #feed{margin-top:70px}
 }
 #fireBtn{right:24px;bottom:120px}
+
+/* Mobile : pas de consignes clavier */
+@media (pointer:coarse){.pc{display:none !important}}

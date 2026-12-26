@@ -193,6 +193,7 @@ function buildMap(idx) {
     mapGroup.add(l);
   }
   map.boxes.forEach((b) => addBox(mapGroup, b));
+  (map.decor || []).forEach((b) => addBox(mapGroup, b));
 
   // Décor architectural spécifique : complexe de bureaux CELLULE9A.
   if (map.id === 'cellule9a') {
@@ -295,6 +296,8 @@ function setMode(g) {
     scene.background = new THREE.Color(map.bg);
     scene.fog = new THREE.Fog(map.bg, ...(map.fog || [35, 130]));
   }
+  // Ambiance sonore : seulement dans la maison
+  if (!g && MAPS[builtMapIdx]?.id === 'maison') { audioReady(); startAmbience(); } else stopAmbience();
   // Éclairage : toujours lumineux (les lampes de la maison s'ajoutent à la lumière générale)
   hemi.intensity = 1.7;
   sun.intensity = 1.6;
@@ -491,6 +494,48 @@ function finishReload() {
 
 // Audio procédural léger : aucun fichier externe requis.
 let audioCtx = null;
+
+// Ambiance de la maison : pluie lointaine, grondement grave et grincements rares (sans sursaut)
+let ambience = null;
+function startAmbience() {
+  if (ambience || !audioCtx || audioCtx.state === 'closed') return;
+  const ctx = audioCtx, t = ctx.currentTime;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0.0001, t);
+  master.gain.exponentialRampToValueAtTime(0.7, t + 4);
+  master.connect(ctx.destination);
+  // Pluie : bruit blanc filtré
+  const len = ctx.sampleRate * 3, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const rain = ctx.createBufferSource(); rain.buffer = buf; rain.loop = true;
+  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
+  const rg = ctx.createGain(); rg.gain.value = 0.035;
+  rain.connect(hp).connect(lp).connect(rg).connect(master); rain.start();
+  // Grondement grave, très filtré
+  const dl = ctx.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 170; dl.Q.value = 4;
+  const dg = ctx.createGain(); dg.gain.value = 0.07; dl.connect(dg).connect(master);
+  const drones = [41.2, 41.6, 61.9].map((f) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(dl); o.start(); return o; });
+  // Grincements rares et doux
+  const creak = () => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), n = ctx.currentTime;
+    o.type = 'triangle'; const f = 150 + Math.random() * 90;
+    o.frequency.setValueAtTime(f, n); o.frequency.linearRampToValueAtTime(f * 1.35, n + 0.7);
+    g.gain.setValueAtTime(0.0001, n); g.gain.exponentialRampToValueAtTime(0.025, n + 0.2); g.gain.exponentialRampToValueAtTime(0.0001, n + 0.9);
+    o.connect(g).connect(master); o.start(n); o.stop(n + 1);
+  };
+  const timer = setInterval(() => { if (Math.random() < 0.5) creak(); }, 9000);
+  ambience = {
+    stop() {
+      clearInterval(timer);
+      const n = ctx.currentTime;
+      master.gain.cancelScheduledValues(n); master.gain.setValueAtTime(master.gain.value, n);
+      master.gain.exponentialRampToValueAtTime(0.0001, n + 1);
+      setTimeout(() => { rain.stop(); drones.forEach((o) => o.stop()); master.disconnect(); }, 1200);
+    },
+  };
+}
+function stopAmbience() { if (ambience) { ambience.stop(); ambience = null; } }
 function audioReady() {
   if (!audioCtx) {
     const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -675,7 +720,7 @@ function updateHud(now) {
   const near = !inGulag && me.alive ? nearestSpot() : null;
   $('prompt').textContent = near ? `[E] Ramasser ${WEAPONS[near.weapon].name}` : '';
   const locked = document.pointerLockElement === canvas || touchMode;
-  $('hint').classList.toggle('hidden', (document.pointerLockElement === canvas) || chatOpen);
+  $('hint').classList.toggle('hidden', touchMode || (document.pointerLockElement === canvas) || chatOpen);
 }
 
 // ---------- Messages serveur ----------
