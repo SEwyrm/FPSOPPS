@@ -78,3 +78,12 @@ Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec se
 - Vérification côté serveur des positions et des tirs.
 - Armes et perks supplémentaires, un vrai loadout au début de chaque manche.
 - Modèles 3D (GLTF) pour les personnages et les armes.
+
+
+## Mise à jour mobile et carte CELLULE9A
+
+- Commandes tactiles : joystick de déplacement, glissement pour orienter la caméra, tir, saut, rechargement et ramassage.
+- Interface HUD adaptée aux petits écrans.
+- Rendu mobile allégé (anticrénelage désactivé et résolution réduite).
+- Nouvelle carte « Complexe CELLULE9A » : bureaux, cloisons, classeurs, écrans, panneaux d'affichage, portes de service et éclairage froid.
+- La carte reste générée en 3D dans Three.js ; les éléments décoratifs sont procéduraux et ne sont pas encore des assets GLTF photoréalistes.
