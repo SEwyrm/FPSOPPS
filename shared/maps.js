@@ -92,6 +92,45 @@ export const MAPS = [
       { id: 'bunker-4', pos: [-26, 0, 6], weapon: 'shotgun' },
     ],
   },
+  ,{
+    id: 'cellule9a',
+    name: 'Complexe CELLULE9A',
+    bg: 0x7d8580,
+    floor: 0x777d78,
+    boxes: [
+      ...border(30, 0, 0, 4.5, 1, 0x59615d),
+      // Cloisons et couloirs principaux
+      { p: [-12, 1.8, -15], s: [1, 3.6, 28], c: 0xb5b9ae },
+      { p: [12, 1.8, -15], s: [1, 3.6, 28], c: 0xb5b9ae },
+      { p: [-12, 1.8, 15], s: [1, 3.6, 28], c: 0xb5b9ae },
+      { p: [12, 1.8, 15], s: [1, 3.6, 28], c: 0xb5b9ae },
+      { p: [0, 1.8, -1], s: [24, 3.6, 1], c: 0xb5b9ae },
+      { p: [0, 1.8, 13], s: [24, 3.6, 1], c: 0xb5b9ae },
+      { p: [-21, 1.8, 0], s: [1, 3.6, 22], c: 0xb5b9ae },
+      { p: [21, 1.8, 0], s: [1, 3.6, 22], c: 0xb5b9ae },
+      { p: [-21, 1.8, -12], s: [18, 3.6, 1], c: 0xb5b9ae },
+      { p: [21, 1.8, -12], s: [18, 3.6, 1], c: 0xb5b9ae },
+      // Cloisons basses pour créer des lignes de tir
+      { p: [-6, 0.65, -20], s: [7, 1.3, 0.35], c: 0x9ca49d },
+      { p: [6, 0.65, -20], s: [7, 1.3, 0.35], c: 0x9ca49d },
+      { p: [-6, 0.65, 20], s: [7, 1.3, 0.35], c: 0x9ca49d },
+      { p: [6, 0.65, 20], s: [7, 1.3, 0.35], c: 0x9ca49d },
+      // Bureaux, comptoirs et armoires (collisions)
+      { p: [-20, 0.65, -5], s: [5, 1.3, 2], c: 0x655f55 },
+      { p: [20, 0.65, 5], s: [5, 1.3, 2], c: 0x655f55 },
+      { p: [-5, 0.65, 7], s: [4, 1.3, 2], c: 0x655f55 },
+      { p: [5, 0.65, -7], s: [4, 1.3, 2], c: 0x655f55 },
+      { p: [-25, 1.2, 8], s: [2, 2.4, 3], c: 0x626b68 },
+      { p: [25, 1.2, -8], s: [2, 2.4, 3], c: 0x626b68 }
+    ],
+    spawns: [[-26, 0, -25], [26, 0, 25], [-26, 0, 25], [26, 0, -25]],
+    weapons: [
+      { id: 'cellule-1', pos: [-18, 0, -21], weapon: 'smg' },
+      { id: 'cellule-2', pos: [18, 0, 21], weapon: 'shotgun' },
+      { id: 'cellule-3', pos: [0, 0, 8], weapon: 'sniper' },
+      { id: 'cellule-4', pos: [0, 0, -8], weapon: 'smg' }
+    ]
+  }
 ];
 
 // Goulag : petite arène 1 contre 1, loin des cartes (coordonnées absolues)
