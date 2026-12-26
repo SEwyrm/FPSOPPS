@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { MAPS, WEAPONS, GULAG } from './shared/maps.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { createGameCore } from './shared/game-core.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const EYE = 1.6, PH = 1.75, RAD = 0.35;
@@ -18,7 +19,6 @@ const freshPistol = () => ({ weapon: 'pistol', mag: WEAPONS.pistol.mag, res: WEA
 const dirOf = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
 
 // ---------- État ----------
-let ws = null;
 let myId = null, myName = 'Joueur', roomCode = null;
 let phase = 'menu';              // menu | lobby | play | between | end
 let lobbyPlayers = [];
@@ -44,7 +44,7 @@ const me = {
 };
 
 // ---------- Interface ----------
-const sendMsg = (o) => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); };
+const sendMsg = (o) => { if (link && link.isOpen()) link.send(JSON.stringify(o)); };
 
 function showOnly(id) {
   for (const el of ['menu', 'lobby', 'hud', 'endscreen']) $(el).classList.toggle('hidden', el !== id);
@@ -82,7 +82,7 @@ function scoreTable(list) {
 
 function renderLobby() {
   $('code').textContent = roomCode || '';
-  $('link').value = `${location.origin}/?room=${roomCode}`;
+  $('link').value = `${location.origin}${location.pathname}?room=${roomCode}`;
   $('players').innerHTML = lobbyPlayers
     .map((p) => `<li>${esc(p.name)}${p.id === myId ? ' (toi)' : ''} ${p.ready ? '✅ prêt' : '…'}</li>`)
     .join('');
@@ -956,7 +956,7 @@ function handle(m) {
       myToken = m.token;
       retries = 0;
       saveSession();
-      history.replaceState(null, '', `/?room=${roomCode}`);
+      history.replaceState(null, '', `?room=${roomCode}`);
       phase = 'lobby';
       showOnly('lobby');
       break;
@@ -987,7 +987,7 @@ function handle(m) {
         phase = 'menu';
         showOnly('menu');
         $('menuErr').textContent = m.msg;
-        if (ws) ws.close();
+        if (link) link.close();
         break;
       }
       if (phase === 'menu') $('menuErr').textContent = m.msg;
@@ -1044,36 +1044,102 @@ function handle(m) {
   }
 }
 
+// ---------- Réseau pair à pair (WebRTC via PeerJS, même principe que RaveDeWish) ----------
+// L'hôte fait tourner la logique de partie (shared/game-core.js) dans son navigateur ; les invités s'y connectent directement.
+// Aucun serveur à nous : le lien d'invitation suffit. L'hôte doit rester sur la page.
 let reconnectTimer = null, retries = 0;
 const SESSION_KEY = 'fpsopps-session';
-let myToken = null;
-const saveSession = () => sessionStorage.setItem(SESSION_KEY, JSON.stringify({ room: roomCode, token: myToken, name: myName }));
+const PEER_PREFIX = 'fpsopps-';
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+let myToken = null, isHost = false, link = null, hostPeer = null, hostCore = null, guestPeer = null, peerLib = null;
+const saveSession = () => sessionStorage.setItem(SESSION_KEY, JSON.stringify({ room: roomCode, token: myToken, name: myName, host: isHost }));
 const loadSession = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return null; } };
 const clearSession = () => sessionStorage.removeItem(SESSION_KEY);
 
-function connect(onOpen) {
+function loadPeerLib() {
+  if (window.Peer) return Promise.resolve();
+  if (!peerLib) peerLib = new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+    s.onload = resolve;
+    s.onerror = () => { peerLib = null; reject(new Error('peerjs')); };
+    document.head.appendChild(s);
+  });
+  return peerLib;
+}
+const randomCode = () => Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+
+// Créer une partie : ce navigateur devient l'hôte
+async function hostGame(name) {
+  try { await loadPeerLib(); } catch { $('menuErr').textContent = 'Réseau indisponible. Vérifie ta connexion.'; return; }
+  const code = randomCode();
+  isHost = true;
+  roomCode = code;
+  hostCore = createGameCore();
+  hostCore.hostRoom(code);
+  // Le joueur hôte parle au cœur de jeu localement
+  const local = { readyState: 1, send: (s) => handle(JSON.parse(s)) };
+  link = { isOpen: () => true, send: (s) => hostCore.onMessage(local, s), close() {} };
+  hostPeer = new Peer(PEER_PREFIX + code);
+  hostPeer.on('connection', acceptGuest);
+  hostPeer.on('error', (e) => {
+    if (phase === 'menu' || phase === 'lobby') { $('menuErr').textContent = 'Impossible d’ouvrir le salon (' + e.type + '). Réessaie.'; }
+    if (e.type === 'unavailable-id') { clearSession(); }
+  });
+  sendMsg({ type: 'join', room: code, name });
+}
+
+// Un invité s'est connecté : on relaie ses messages au cœur de jeu
+function acceptGuest(conn) {
+  const w = { readyState: 1, send: (s) => { if (conn.open) conn.send(s); } };
+  conn.on('data', (d) => hostCore.onMessage(w, typeof d === 'string' ? d : JSON.stringify(d)));
+  conn.on('close', () => hostCore.onClose(w));
+  conn.on('error', () => hostCore.onClose(w));
+}
+
+// Rejoindre (ou revenir dans) une partie : connexion directe à l'hôte
+async function connectGuest(code, onReady) {
+  try { await loadPeerLib(); } catch { $('menuErr').textContent = 'Réseau indisponible. Vérifie ta connexion.'; return; }
+  if (guestPeer) guestPeer.destroy();
+  guestPeer = new Peer();
+  guestPeer.on('open', () => {
+    const conn = guestPeer.connect(PEER_PREFIX + code, { reliable: true });
+    link = { isOpen: () => conn.open, send: (s) => conn.send(s), close: () => conn.close() };
+    conn.on('open', () => { retries = 0; onReady(); });
+    conn.on('data', (d) => handle(typeof d === 'string' ? JSON.parse(d) : d));
+    conn.on('close', onLinkLost);
+    conn.on('error', onLinkLost);
+  });
+  guestPeer.on('error', (e) => {
+    if (e.type === 'peer-unavailable' && phase === 'menu') { clearSession(); $('menuErr').textContent = 'Salon introuvable. Vérifie le code ou le lien.'; return; }
+    onLinkLost();
+  });
+}
+
+function joinGame(code, name) {
+  isHost = false;
+  roomCode = code;
+  connectGuest(code, () => sendMsg({ type: 'join', room: code, name }));
+}
+
+// Coupure côté invité : on retente, la manche continue côté hôte
+function onLinkLost() {
+  if (isHost) return;
+  if (!loadSession()) { if (phase !== 'menu') banner('Connexion perdue. Recharge la page.', 60000); return; }
+  if (++retries > 40) { banner('Connexion impossible. Recharge la page.', 60000); return; }
+  banner('Connexion perdue… reconnexion en cours', 2000);
   clearTimeout(reconnectTimer);
-  if (ws) { ws.onclose = null; ws.close(); }
-  const socket = new WebSocket(serverUrl());
-  ws = socket;
-  socket.onopen = onOpen;
-  socket.onmessage = (e) => handle(JSON.parse(e.data));
-  socket.onclose = () => {
-    if (ws !== socket) return;
-    if (!loadSession()) { if (phase !== 'menu') banner('Connexion perdue. Recharge la page.', 60000); return; }
-    if (++retries > 40) { banner('Connexion impossible. Recharge la page.', 60000); return; }
-    banner('Connexion perdue… reconnexion en cours', 2000);
-    reconnectTimer = setTimeout(rejoinNow, 1200);
-  };
+  reconnectTimer = setTimeout(rejoinNow, 1500);
 }
 function rejoinNow() {
   const s = loadSession();
-  if (!s) return;
-  connect(() => sendMsg({ type: 'rejoin', room: s.room, token: s.token }));
+  if (!s || s.host) return;
+  isHost = false;
+  connectGuest(s.room, () => sendMsg({ type: 'rejoin', room: s.room, token: s.token }));
 }
 // Revenir sur la page (onglet ré-affiché) : on se reconnecte tout de suite si besoin
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && loadSession() && !(ws && ws.readyState === WebSocket.OPEN)) rejoinNow();
+  if (!document.hidden && loadSession() && !isHost && !(link && link.isOpen())) rejoinNow();
 });
 
 // ---------- Menu ----------
@@ -1090,14 +1156,14 @@ if (urlRoom) $('roomInput').value = urlRoom.toUpperCase();
 $('create').onclick = () => {
   audioReady();
   myName = readName();
-  connect(() => sendMsg({ type: 'join', room: '', name: myName }));
+  hostGame(myName);
 };
 $('join').onclick = () => {
   audioReady();
   const code = $('roomInput').value.trim().toUpperCase();
   if (!code) { $('menuErr').textContent = 'Entre le code du salon.'; return; }
   myName = readName();
-  connect(() => sendMsg({ type: 'join', room: code, name: myName }));
+  joinGame(code, myName);
 };
 $('copy').onclick = () => {
   navigator.clipboard?.writeText($('link').value);
@@ -1106,12 +1172,6 @@ $('copy').onclick = () => {
 };
 $('ready').onclick = () => sendMsg({ type: 'ready' });
 $('endBtn').onclick = () => { if (phase === 'end') leaveToLobby(); };
-
-// Adresse du serveur : config.js (Cloudflare) ou même hôte (serveur Node local)
-function serverUrl() {
-  if (window.FPS_SERVER) return window.FPS_SERVER;
-  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-}
 
 // ---------- Clavier / souris ----------
 function openChat() {
@@ -1229,8 +1289,14 @@ if (savedSession) {
   roomCode = savedSession.room;
   myName = savedSession.name;
   $('name').value = savedSession.name;
-  $('menuErr').textContent = 'Reconnexion à ta partie…';
-  rejoinNow();
+  if (savedSession.host) {
+    // La page de l'hôte a été rechargée : le salon n'existe plus
+    clearSession();
+    $('menuErr').textContent = 'Ta partie hébergée a été fermée (la page a été rechargée).';
+  } else {
+    $('menuErr').textContent = 'Reconnexion à ta partie…';
+    rejoinNow();
+  }
 }
 
 // ---------- Boucle ----------

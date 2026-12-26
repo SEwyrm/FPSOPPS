@@ -92,20 +92,14 @@ Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec se
 
 - `public/models/Soldier.glb` : personnage d'exemple de three.js (licence MIT, voir `public/models/LICENSE-three.txt`).
 
-## Hébergement : Cloudflare (serveur) + GitHub Pages (jeu)
+## Jouer en ligne (sans serveur à nous)
 
-Le jeu a deux morceaux : le **serveur de partie** (Cloudflare Worker + Durable Object, `worker.js`) et le **client** (fichiers statiques dans `docs/`, servis par GitHub Pages).
+Comme RaveDeWish : le jeu tourne dans le navigateur, et les deux joueurs se connectent directement en WebRTC (PeerJS, service public pour la mise en relation).
 
-1. Déployer le serveur (une fois, depuis la racine du dépôt) :
-   ```
-   npx wrangler login
-   npx wrangler deploy
-   ```
-   Wrangler affiche une adresse du type `https://fpsopps-realtime.<ton-sous-domaine>.workers.dev`.
-2. Dans `public/config.js`, mettre `window.FPS_SERVER = 'wss://fpsopps-realtime.<ton-sous-domaine>.workers.dev/ws';`
-3. Générer le client : `npm run pages` (crée `docs/`), puis commit et push.
-4. Sur GitHub : Settings → Pages → Deploy from a branch → `main` / `/docs`.
+1. Activer GitHub Pages : Settings → Pages → Deploy from a branch → `main` / `/docs`.
+2. Après chaque modification : `npm run pages` (régénère `docs/`), puis commit et push.
+3. Le jeu est à `https://<ton-compte>.github.io/fpsopps/`. Un joueur crée la partie et envoie le lien d'invitation à l'autre.
 
-Le jeu est alors joignable à `https://<ton-compte>.github.io/fpsopps/`.
+L'hôte doit rester sur la page pendant la partie (c'est lui qui fait tourner la logique de jeu).
 
-En local : `npm install` puis `npm start`, et ouvrir `http://localhost:3000` (le serveur Node utilise la même logique, `shared/game-core.js`).
+Le dossier `worker.js` / `wrangler.toml` (Cloudflare Durable Object) et `server.js` (Node) utilisent la même logique (`shared/game-core.js`) et restent disponibles pour un serveur dédié, mais ne sont plus nécessaires pour jouer.

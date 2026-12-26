@@ -57,8 +57,8 @@ function makeCode() {
   return code;
 }
 
-function createRoom() {
-  const code = makeCode();
+function createRoom(forcedCode) {
+  const code = forcedCode || makeCode();
   const room = {
     code,
     players: new Map(),
@@ -428,5 +428,8 @@ function handleChat(room, p, msg) {
 
   function onClose(ws) { leave(ws); }
 
-  return { onMessage, onClose };
+  // L'hôte crée le salon localement, avec le code qui sert aussi d'identifiant réseau
+  function hostRoom(code) { return createRoom(code).code; }
+
+  return { onMessage, onClose, hostRoom };
 }
