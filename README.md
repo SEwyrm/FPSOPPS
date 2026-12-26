@@ -91,3 +91,21 @@ Pour ajouter une map : ajoute une entrée dans `MAPS` (`shared/maps.js`) avec se
 ## Crédits des modèles
 
 - `public/models/Soldier.glb` : personnage d'exemple de three.js (licence MIT, voir `public/models/LICENSE-three.txt`).
+
+## Hébergement : Cloudflare (serveur) + GitHub Pages (jeu)
+
+Le jeu a deux morceaux : le **serveur de partie** (Cloudflare Worker + Durable Object, `worker.js`) et le **client** (fichiers statiques dans `docs/`, servis par GitHub Pages).
+
+1. Déployer le serveur (une fois, depuis la racine du dépôt) :
+   ```
+   npx wrangler login
+   npx wrangler deploy
+   ```
+   Wrangler affiche une adresse du type `https://fpsopps-realtime.<ton-sous-domaine>.workers.dev`.
+2. Dans `public/config.js`, mettre `window.FPS_SERVER = 'wss://fpsopps-realtime.<ton-sous-domaine>.workers.dev/ws';`
+3. Générer le client : `npm run pages` (crée `docs/`), puis commit et push.
+4. Sur GitHub : Settings → Pages → Deploy from a branch → `main` / `/docs`.
+
+Le jeu est alors joignable à `https://<ton-compte>.github.io/fpsopps/`.
+
+En local : `npm install` puis `npm start`, et ouvrir `http://localhost:3000` (le serveur Node utilise la même logique, `shared/game-core.js`).

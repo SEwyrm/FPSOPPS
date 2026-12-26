@@ -1,20 +1,27 @@
+// FPS OPPS — Cloudflare Worker + Durable Object (ArenaRoom) : même logique que server.js
+import { createGameCore } from './shared/game-core.js';
+
 export class ArenaRoom {
- constructor(state,env){this.state=state;this.env=env;this.clients=new Map();this.players={};this.round=1;this.started=false;this.endsAt=0;this.roundWins=[0,0];this.mapIndex=0;this.pickups=[];this.state.blockConcurrencyWhile(async()=>{const saved=await this.state.storage.get("snapshot");if(saved)Object.assign(this,saved);});}
- snapshot(){return {players:this.players,round:this.round,started:this.started,endsAt:this.endsAt,roundWins:this.roundWins,mapIndex:this.mapIndex,pickups:this.pickups};}
- save(){this.state.storage.put("snapshot",this.snapshot());}
- broadcast(data){const msg=JSON.stringify(data);for(const ws of this.clients.keys())try{ws.send(msg)}catch{}}
- fetch(req){const pair=new WebSocketPair(),client=pair[0],server=pair[1];server.accept();let id=null;server.addEventListener("message",ev=>{let m;try{m=JSON.parse(ev.data)}catch{return}if(m.t==="join"){if(this.clients.size>=2){server.send(JSON.stringify({t:"error",message:"Salon complet"}));return}id=crypto.randomUUID().slice(0,8);this.clients.set(server,id);this.players[id]={id,name:String(m.name||"OPERATOR").slice(0,16),x:this.clients.size===1?-5:5,y:1.7,z:0,yaw:this.clients.size===1?Math.PI/2:-Math.PI/2,hp:100,alive:true,weapon:"RIFLE",ammo:30,lastShot:0};server.send(JSON.stringify({t:"welcome",id,code:this.state.id.toString().slice(-6).toUpperCase(),you:this.players[id],players:this.players,round:this.round,roundWins:this.roundWins,mapIndex:this.mapIndex,started:this.started,pickups:this.pickups}));this.broadcast({t:"players",players:this.players});if(this.clients.size===2&&!this.started)this.begin();return}
- if(!id||!this.players[id])return;const p=this.players[id];
- if(m.t==="move"){const now=Date.now(),dt=Math.min(.12,Math.max(.01,(now-(p.lastMove||now))/1000));const dx=Number(m.x)-p.x,dz=Number(m.z)-p.z,dist=Math.hypot(dx,dz);if(!Number.isFinite(dx+dz)||dist>Math.max(1.3,7*dt))return;p.x=Number(m.x);p.z=Number(m.z);p.yaw=Number(m.yaw)||0;p.lastMove=now;p.y=1.7;this.broadcast({t:"state",players:this.players});}
- if(m.t==="shoot"){const now=Date.now();if(!p.alive||now-p.lastShot< (p.weapon==="SMG"?95:220)||p.ammo<=0)return;p.lastShot=now;p.ammo--;const target=Object.values(this.players).find(q=>q.id!==id&&q.alive);if(target){const dx=target.x-p.x,dz=target.z-p.z,dist=Math.hypot(dx,dz),angle=Math.atan2(dx,dz),diff=Math.atan2(Math.sin(angle-p.yaw),Math.cos(angle-p.yaw));if(dist<38&&Math.abs(diff)<.13){target.hp-=p.weapon==="SHOTGUN"?65:34;if(target.hp<=0){target.hp=0;target.alive=false;this.broadcast({t:"kill",by:p.name,victim:target.name});this.finishRound(id)}}}this.broadcast({t:"state",players:this.players});}
- if(m.t==="reload"){p.ammo=30;this.broadcast({t:"state",players:this.players})}
- if(m.t==="pickup"){const item=this.pickups.findIndex(q=>Math.hypot(q.x-p.x,q.z-p.z)<2.4);if(item>=0){p.weapon=this.pickups[item].weapon;p.ammo=p.weapon==="SHOTGUN"?8:40;this.pickups.splice(item,1);this.broadcast({t:"pickup",pickups:this.pickups,players:this.players})}}
- if(m.t==="chat"){const text=String(m.text||"").replace(/[<>]/g,"").slice(0,120);if(text)this.broadcast({t:"chat",name:p.name,text})}
- });server.addEventListener("close",()=>{if(id){this.clients.delete(server);delete this.players[id];this.broadcast({t:"players",players:this.players});}});return new Response(null,{status:101,webSocket:client});}
- begin(){this.started=true;this.endsAt=Date.now()+180000;this.spawnLoot();this.broadcast({t:"start",round:this.round,endsAt:this.endsAt,mapIndex:this.mapIndex,pickups:this.pickups});this.state.storage.setAlarm(this.endsAt);}
- spawnLoot(){this.pickups=[{id:1,x:-9,z:-5,weapon:"SHOTGUN"},{id:2,x:8,z:7,weapon:"SMG"},{id:3,x:0,z:10,weapon:"SHOTGUN"}];}
- finishRound(winner){if(!this.started)return;this.started=false;if(winner)this.roundWins[Object.keys(this.players).indexOf(winner)]++;this.broadcast({t:"roundEnd",roundWins:this.roundWins,round:this.round});this.state.storage.setAlarm(Date.now()+6500);this.save();}
- async alarm(){if(!this.started){if(this.round>=3){this.broadcast({t:"matchEnd",roundWins:this.roundWins});this.round=1;this.roundWins=[0,0];}else this.round++;this.mapIndex=(this.round-1)%3;for(const p of Object.values(this.players)){p.hp=100;p.alive=true;p.ammo=30;p.weapon="RIFLE";p.x=p.id===Object.keys(this.players)[0]?-5:5;p.z=0;}if(this.clients.size===2)this.begin();this.save();return;}
- const alive=Object.values(this.players).filter(p=>p.alive);this.finishRound(alive.length===1?alive[0].id:null);}
+  constructor(state, env) {
+    this.core = createGameCore();
+  }
+
+  fetch(req) {
+    if (req.headers.get('Upgrade') !== 'websocket') return new Response('WebSocket attendu', { status: 426 });
+    const { 0: client, 1: server } = new WebSocketPair();
+    server.accept();
+    server.addEventListener('message', (e) => this.core.onMessage(server, String(e.data)));
+    server.addEventListener('close', () => this.core.onClose(server));
+    server.addEventListener('error', () => this.core.onClose(server));
+    return new Response(null, { status: 101, webSocket: client });
+  }
 }
-export default {async fetch(req,env){const url=new URL(req.url);if(url.pathname==="/health")return Response.json({ok:true,service:"FPS OPPS realtime"});if(url.pathname.startsWith("/room/")){const id=url.pathname.split("/")[2].toUpperCase().replace(/[^A-Z0-9]/g,"").slice(0,6);if(!id)return new Response("Bad room",{status:400});const stub=env.ROOMS.get(env.ROOMS.idFromName(id));return stub.fetch(req)}return new Response("FPS OPPS realtime server",{status:200})}};
+
+export default {
+  async fetch(req, env) {
+    const { pathname } = new URL(req.url);
+    if (pathname === '/healthz') return new Response('ok');
+    if (pathname === '/ws') return env.ROOMS.get(env.ROOMS.idFromName('main')).fetch(req);
+    return new Response('Introuvable', { status: 404 });
+  },
+};

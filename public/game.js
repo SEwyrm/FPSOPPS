@@ -1,6 +1,6 @@
 // FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
 import * as THREE from 'three';
-import { MAPS, WEAPONS, GULAG } from '/shared/maps.js';
+import { MAPS, WEAPONS, GULAG } from './shared/maps.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
@@ -419,7 +419,7 @@ function refreshSpots() {
 let characterGltf = null;
 const REMOTE_HEIGHT = 1.6;
 const characterReady = new Promise((resolve) => {
-  new GLTFLoader().load('/models/Soldier.glb', (g) => { characterGltf = g; resolve(); }, undefined, () => resolve());
+  new GLTFLoader().load('models/Soldier.glb', (g) => { characterGltf = g; resolve(); }, undefined, () => resolve());
 });
 characterReady.then(() => remotes.forEach((r) => attachCharacter(r)));
 function attachCharacter(r) {
@@ -1054,7 +1054,7 @@ const clearSession = () => sessionStorage.removeItem(SESSION_KEY);
 function connect(onOpen) {
   clearTimeout(reconnectTimer);
   if (ws) { ws.onclose = null; ws.close(); }
-  const socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  const socket = new WebSocket(serverUrl());
   ws = socket;
   socket.onopen = onOpen;
   socket.onmessage = (e) => handle(JSON.parse(e.data));
@@ -1106,6 +1106,12 @@ $('copy').onclick = () => {
 };
 $('ready').onclick = () => sendMsg({ type: 'ready' });
 $('endBtn').onclick = () => { if (phase === 'end') leaveToLobby(); };
+
+// Adresse du serveur : config.js (Cloudflare) ou même hôte (serveur Node local)
+function serverUrl() {
+  if (window.FPS_SERVER) return window.FPS_SERVER;
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+}
 
 // ---------- Clavier / souris ----------
 function openChat() {

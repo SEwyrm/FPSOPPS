@@ -1,10 +1,10 @@
 {
   "name": "FPS OPPS",
   "short_name": "FPS OPPS",
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#090b0b",
   "theme_color": "#090b0b",
-  "icons": [{ "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }]
+  "icons": [{ "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }]
 }

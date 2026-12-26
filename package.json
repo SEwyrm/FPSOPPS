@@ -6,7 +6,9 @@
   "type": "module",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "pages": "node scripts/build-pages.mjs",
+    "deploy:worker": "npx wrangler deploy"
   },
   "engines": {
     "node": ">=18"

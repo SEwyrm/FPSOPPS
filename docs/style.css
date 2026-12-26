@@ -1,0 +1,115 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@300;400;600;800&display=swap');
+
+:root{
+  color-scheme:dark;
+  --bone:#d9d3c4;
+  --ink:#090b0b;
+  --card:#101311ef;
+  --rust:#c0603a;
+  --rust-d:#8d3e2d;
+  --amber:#e0b040;
+  --line:#6b625555;
+}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:var(--ink);color:var(--bone);font-family:Manrope,Arial,sans-serif;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:none}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+.hidden{display:none!important}
+
+/* ---- Fond ---- */
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.grain,.vignette{position:fixed;inset:0;pointer-events:none}
+.grain{opacity:.09;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E")}
+.vignette{background:radial-gradient(ellipse,transparent 45%,#000a 100%)}
+
+/* ---- Écrans (menu, salon, fin) ---- */
+.screen{position:fixed;inset:0;display:flex;padding:20px 6vw;overflow-y:auto;background:linear-gradient(90deg,#090b0bf2,#090b0bc9 42%,#090b0b25);z-index:4}
+.menu-card{width:min(520px,100%);margin:auto 0;padding:clamp(22px,4vw,44px);background:var(--card);border:1px solid var(--line);box-shadow:0 25px 90px #0009;position:relative}
+.menu-card::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--rust)}
+.eyebrow,.subtitle,.help,.label,.chapter small,.objective small,.mono{font:10px 'DM Mono',monospace;letter-spacing:2px;color:#a49b88}
+.logo{font-size:clamp(46px,9vw,84px);font-weight:800;letter-spacing:-4px;line-height:1;margin:20px 0 8px}
+.logo span{color:var(--rust)}
+.subtitle{color:#c3a58f;margin-bottom:18px}
+.menu-card p{color:#b4b0a7;line-height:1.7;font-weight:300}
+.menu-card h2{font-size:30px;font-weight:800;letter-spacing:-1px;margin:8px 0 14px}
+.menu-card h2 span{color:var(--rust)}
+.label{display:block;margin:16px 0 6px}
+.menu-card input{width:100%;padding:13px 14px;background:#0b0e0d;border:1px solid #625d54;color:var(--bone);font:500 14px 'DM Mono',monospace;letter-spacing:1px;outline:none}
+.menu-card input:focus{border-color:var(--rust)}
+.menu-card button{display:block;width:100%;margin-top:10px;padding:14px 18px;border:0;background:var(--rust);color:#100e0c;font:500 11px 'DM Mono',monospace;letter-spacing:1.5px;text-align:left;transition:filter .15s,transform .08s}
+.menu-card button:hover{filter:brightness(1.08)}
+.menu-card button:active{transform:scale(.99)}
+.menu-card button b{float:right}
+.menu-card .ghost{background:transparent;border:1px solid #625d54;color:#c5bdad}
+.row{display:flex;gap:8px;align-items:stretch}
+.row input{flex:1}
+.row button{width:auto;margin-top:0;padding:0 18px;white-space:nowrap}
+.sep{display:flex;align-items:center;gap:12px;margin:22px 0 4px;color:#7d7566;font:10px 'DM Mono',monospace;letter-spacing:2px}
+.sep::before,.sep::after{content:'';flex:1;height:1px;background:#625d5488}
+.err{color:#e08a6a;min-height:1.2em;font:11px 'DM Mono',monospace;letter-spacing:.5px;margin:10px 0 0}
+.hint{font:10px 'DM Mono',monospace;letter-spacing:1px;color:#8f877a;line-height:1.7}
+.help{line-height:1.9;margin-top:22px;letter-spacing:.7px;font-size:9px}
+#players{list-style:none;padding:0;margin:14px 0}
+#players li{padding:11px 14px;border-left:2px solid var(--rust);background:#0b0e0d;margin-bottom:6px;font:500 13px 'DM Mono',monospace;letter-spacing:.5px}
+#status{min-height:1.4em;margin:6px 0}
+#endBody table{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px}
+#endBody td,#endBody th{padding:9px 6px;border-bottom:1px solid #625d5455;text-align:left}
+#endBody th{font:10px 'DM Mono',monospace;letter-spacing:2px;color:#a49b88;font-weight:500}
+
+/* ---- HUD ---- */
+#hud{position:fixed;inset:0;pointer-events:none;z-index:2;padding:max(14px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) 0 max(18px,env(safe-area-inset-left))}
+#hud .top{position:absolute;top:max(14px,env(safe-area-inset-top));left:max(18px,env(safe-area-inset-left));right:max(18px,env(safe-area-inset-right));display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.chapter{font-weight:800;letter-spacing:3px;font-size:13px;text-shadow:0 1px 4px #000}
+.chapter small{display:block;margin-top:4px;font-size:9px}
+#score{font:500 12px 'DM Mono',monospace;letter-spacing:1px;background:#101411cc;border-left:2px solid var(--rust);padding:8px 12px}
+#timer{font:500 22px 'DM Mono',monospace;letter-spacing:1px;color:var(--bone);background:#101411cc;padding:4px 12px;margin-top:8px;display:inline-block}
+#crosshair{position:absolute;left:50%;top:50%;width:28px;height:28px;margin:-14px 0 0 -14px;border:2px solid #ffffffcc;border-radius:50%;box-shadow:0 0 4px #000}
+#crosshair::after{content:'';position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;background:#fff;border-radius:50%}
+#crosshair.hit{border-color:#ff5a3c}
+#crosshair.hit::after{background:#ff5a3c}
+#ammo{position:absolute;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:flex-end;gap:2px;padding:10px 14px;background:#101411cc;border-right:2px solid var(--rust);text-shadow:0 2px 6px #000}
+#wname{font:9px 'DM Mono',monospace;letter-spacing:1.6px;color:#b9ad99;text-transform:uppercase}
+#ammoNums{font:500 40px 'DM Mono',monospace;color:#f0e6d2;letter-spacing:1px;line-height:1}
+#ammoNums small{font-size:16px;color:#a49b88;margin-left:6px}
+#bottom{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:240px;background:#101411cc;border-left:2px solid #7bb36b;padding:10px 12px}
+#bottom::before{content:'VIE';display:block;font:9px 'DM Mono',monospace;letter-spacing:2px;color:#a49b88;margin-bottom:6px}
+#hpWrap{height:8px;background:#0007;border:1px solid #ffffff1a}
+#hp{height:100%;width:100%;background:linear-gradient(90deg,#8d3e2d,#c0603a);transition:width .15s}
+#prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);background:#111d;border:1px solid #b5a68b44;padding:8px 14px;font:11px 'DM Mono',monospace;letter-spacing:1px;white-space:nowrap;text-shadow:0 1px 3px #000}
+#banner{position:absolute;top:22%;left:50%;transform:translateX(-50%);width:max-content;max-width:86vw;font:600 14px 'DM Mono',monospace;letter-spacing:1.5px;text-align:center;background:#0d100ee6;padding:12px 20px;color:#e6d2b6;border-top:1px solid var(--rust)}
+#feed{position:absolute;top:max(14px,env(safe-area-inset-top));right:max(18px,env(safe-area-inset-right));margin-top:110px;text-align:right}
+#feed .fl{display:inline-block;background:#101411cc;padding:5px 10px;margin:3px 0;font:11px 'DM Mono',monospace;letter-spacing:.5px;color:#d9cfbd;border-right:2px solid var(--rust)}
+#chatLog{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:150px;width:min(360px,60vw);max-height:190px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;font:12px/1.5 'DM Mono',monospace;text-shadow:0 1px 3px #000}
+#chatLog div{background:#0b0e0dbb;padding:3px 8px;margin-top:2px;color:#d9cfbd}
+#chatLog b{color:var(--rust);font-weight:500}
+#chatInput{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:110px;width:min(360px,60vw);pointer-events:auto;padding:10px 12px;background:#0b0e0ded;border:1px solid var(--rust);color:var(--bone);font:12px 'DM Mono',monospace;outline:none}
+#hint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:#101411cc;padding:10px 16px;font:10px 'DM Mono',monospace;letter-spacing:1px;color:#b9ad99;white-space:nowrap}
+#hurt{position:fixed;inset:0;background:radial-gradient(transparent 55%,rgba(200,40,20,.85));opacity:0;pointer-events:none;z-index:1}
+#scoreboard{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,92vw);background:#101311f2;padding:20px 22px;border-top:2px solid var(--rust);box-shadow:0 20px 80px #000a}
+#scoreboard h3{margin:0 0 10px;font:10px 'DM Mono',monospace;letter-spacing:2px;color:#a49b88;font-weight:500}
+#scoreboard table{width:100%;border-collapse:collapse;font-size:14px}
+#scoreboard td,#scoreboard th{padding:8px 6px;border-bottom:1px solid #625d5455;text-align:left}
+#scoreboard th{font:10px 'DM Mono',monospace;letter-spacing:2px;color:#a49b88;font-weight:500}
+
+/* ---- Tactile ---- */
+#touchControls{display:none;position:fixed;inset:0;z-index:4;pointer-events:none;touch-action:none}
+#touchControls.active{display:block}
+#stickBase{position:absolute;left:max(22px,env(safe-area-inset-left));bottom:calc(30px + env(safe-area-inset-bottom));width:132px;height:132px;border:1px solid #d6cbb577;border-radius:50%;background:#15171388;pointer-events:auto;touch-action:none}
+#stick{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border:1px solid var(--bone);border-radius:50%;background:#d9d3c433;pointer-events:none}
+#lookArea{position:absolute;right:0;top:0;width:58%;height:72%;pointer-events:auto;touch-action:none}
+.touchBtn{position:absolute;pointer-events:auto;touch-action:none;border:1px solid #b9785e;border-radius:50%;background:#171a16cc;color:#e0c7ae;font:500 10px 'DM Mono',monospace;width:62px;height:62px;padding:0;margin:0;letter-spacing:.5px}
+#fireBtn{background:var(--rust-d);color:#fff;width:76px;height:76px;font-weight:600}
+
+/* ---- Portrait : demande de rotation ---- */
+@media (orientation:portrait) and (pointer:coarse){
+@media (pointer:coarse),(max-width:700px){
+  .screen{padding:12px;background:#090b0bd9;justify-content:center}
+  #banner{top:30%}
+  #ammo{right:12px;bottom:calc(120px + env(safe-area-inset-bottom))}
+  #bottom{width:190px}
+  #feed{margin-top:70px}
+}
+#fireBtn{right:24px;bottom:120px}
+
+/* Mobile : pas de consignes clavier */
+@media (pointer:coarse){.pc{display:none !important}}
