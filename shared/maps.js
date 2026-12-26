@@ -92,7 +92,7 @@ export const MAPS = [
       { id: 'bunker-4', pos: [-26, 0, 6], weapon: 'shotgun' },
     ],
   },
-  ,{
+  {
     id: 'cellule9a',
     name: 'Complexe CELLULE9A',
     bg: 0x7d8580,
