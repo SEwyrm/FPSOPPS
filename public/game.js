@@ -417,6 +417,7 @@ function refreshSpots() {
 // Adversaires
 // Personnage glTF libre (Soldier, three.js examples, MIT) : animé Idle / Run
 let characterGltf = null;
+const REMOTE_HEIGHT = 1.6;
 const characterReady = new Promise((resolve) => {
   new GLTFLoader().load('/models/Soldier.glb', (g) => { characterGltf = g; resolve(); }, undefined, () => resolve());
 });
@@ -424,12 +425,16 @@ characterReady.then(() => remotes.forEach((r) => attachCharacter(r)));
 function attachCharacter(r) {
   if (!characterGltf || r.model) return;
   const model = SkeletonUtils.clone(characterGltf.scene);
-  const box = new THREE.Box3().setFromObject(model);
-  const s = 1.8 / Math.max(0.01, box.max.y - box.min.y);
-  model.scale.setScalar(s);
-  model.position.y = -box.min.y * s;
+  model.rotation.y = Math.PI; // le modèle regarde vers l'avant du jeu (-Z)
   r.group.clear();
   r.group.add(model);
+  // Taille fixe : on mesure le modèle à l'échelle 1 puis on le règle sur REMOTE_HEIGHT
+  model.updateMatrixWorld(true);
+  const h0 = new THREE.Box3().setFromObject(model);
+  model.scale.setScalar(REMOTE_HEIGHT / Math.max(0.01, h0.max.y - h0.min.y));
+  model.updateMatrixWorld(true);
+  const h1 = new THREE.Box3().setFromObject(model);
+  model.position.y = -(h1.min.y - r.group.position.y); // pieds posés au sol
   r.model = model;
   r.mixer = new THREE.AnimationMixer(model);
   r.actions = {};
@@ -460,7 +465,7 @@ function ensureRemote(id) {
 }
 function remoteBox(r) {
   const p = r.group.position;
-  return { minx: p.x - 0.4, maxx: p.x + 0.4, miny: p.y, maxy: p.y + 1.8, minz: p.z - 0.4, maxz: p.z + 0.4 };
+  return { minx: p.x - 0.35, maxx: p.x + 0.35, miny: p.y, maxy: p.y + REMOTE_HEIGHT, minz: p.z - 0.35, maxz: p.z + 0.35 };
 }
 
 // Arme en main (vue première personne)
@@ -517,12 +522,17 @@ function buildGun(weapon) {
 }
 
 const tracerMat = new THREE.LineBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.8 });
-function tracer(from, dir, len) {
-  const to = [from[0] + dir[0] * len, from[1] + dir[1] * len, from[2] + dir[2] * len];
-  const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...from), new THREE.Vector3(...to)]);
-  const line = new THREE.Line(g, tracerMat);
-  scene.add(line);
-  setTimeout(() => { scene.remove(line); g.dispose(); }, 70);
+// Traînée de balle : fin cylindre lumineux, visible de loin (une ligne 1 px ne se voit pas)
+const beamGeo = new THREE.CylinderGeometry(0.02, 0.02, 1, 5);
+function tracer(from, dir, len, color = 0xffe08a, life = 90) {
+  const d = new THREE.Vector3(dir[0], dir[1], dir[2]).normalize();
+  const n = Math.min(len, 600);
+  const beam = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, toneMapped: false }));
+  beam.scale.set(1, n, 1);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d);
+  beam.position.set(from[0] + d.x * n / 2, from[1] + d.y * n / 2, from[2] + d.z * n / 2);
+  scene.add(beam);
+  setTimeout(() => { scene.remove(beam); beam.material.dispose(); }, life);
 }
 
 // ---------- Géométrie et collisions ----------
@@ -753,7 +763,8 @@ function fire(now) {
     if (who) counts.set(who, (counts.get(who) || 0) + 1);
     if (i === 0) { len = tBest; dir0 = d; }
   }
-  tracer(eye, dir0, len);
+  tracer(eye, dir0, len, WEAPONS[slot.weapon].color);
+  sendMsg({ type: 'shot', weapon: slot.weapon, d: dir0, len });
   if (counts.size) {
     const [id, n] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
     sendMsg({ type: 'hit', target: id, weapon: slot.weapon, hits: n });
@@ -992,6 +1003,14 @@ function handle(m) {
       leaveToLobby();
       break;
     case 'round': startRound(m); break;
+    case 'shot': {
+      const r = ensureRemote(m.from);
+      const d = m.d, o = r.group.position;
+      // Départ au canon de l'adversaire (épaule droite, légèrement devant)
+      const start = [o.x + d[0] * 0.55 - d[2] * 0.22, o.y + 1.4 + d[1] * 0.55, o.z + d[2] * 0.55 + d[0] * 0.22];
+      tracer(start, d, m.len, WEAPONS[m.weapon]?.color || 0xffe08a, 110);
+      break;
+    }
     case 'pos': {
       const r = ensureRemote(m.id);
       r.target = m.p;

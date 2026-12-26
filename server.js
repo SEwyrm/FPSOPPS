@@ -296,6 +296,24 @@ function rayBox(origin, dir, box) {
   return lo;
 }
 
+// Tir visible par les adversaires : relayé avec l'origine recalculée par le serveur
+function handleShot(room, p, msg) {
+  if (room.phase !== 'round' || !p.alive) return;
+  const w = WEAPONS[String(msg.weapon || '')];
+  if (!w || !Array.isArray(msg.d) || msg.d.length !== 3) return;
+  const d = msg.d.map(Number);
+  const n = Math.hypot(...d);
+  if (!(n > 0.5 && n < 1.5)) return;
+  const now = Date.now();
+  if (now - (p.lastRelay || 0) < w.rate * 1000 * 0.7) return;
+  p.lastRelay = now;
+  const len = Math.min(Math.max(Number(msg.len) || 0, 0), w.range);
+  everyone(room, {
+    type: 'shot', from: p.id, weapon: String(msg.weapon),
+    o: [p.pos[0], p.pos[1] + 1.6, p.pos[2]], d: d.map((v) => v / n), len,
+  }, p.id);
+}
+
 function handleHit(room, shooter, msg) {
   if (room.phase !== 'round' || !shooter.alive) return;
   const target = room.players.get(String(msg.target));
@@ -448,6 +466,7 @@ wss.on('connection', (ws) => {
       case 'ready': return handleReady(room, p);
       case 'move': return handleMove(room, p, msg);
       case 'hit': return handleHit(room, p, msg);
+      case 'shot': return handleShot(room, p, msg);
       case 'pickup': return handlePickup(room, p, msg);
       case 'chat': return handleChat(room, p, msg);
     }
