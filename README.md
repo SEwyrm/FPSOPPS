@@ -23,7 +23,14 @@ Puis ouvre <http://localhost:3000>, clique sur **Créer une partie** et copie le
 ### Jouer à deux
 
 - **Sur le même réseau Wi‑Fi** : ton ami ouvre `http://IP_DE_TON_PC:3000/?room=CODE` (remplace par ton IP locale et le code du salon).
-- **Sur internet** : déploie le dossier sur un hébergeur qui supporte Node et WebSocket (Render, Railway, Fly.io…), ou utilise un tunnel comme ngrok. Le serveur écoute sur le port défini par la variable `PORT`.
+- **Sur internet (recommandé)** : le jeu se met en ligne avec Render, grâce au fichier `render.yaml` :
+  1. Crée un compte sur [render.com](https://render.com) et connecte ton GitHub.
+  2. **New → Blueprint**, choisis le dépôt `fpsopps`, puis **Apply**.
+  3. Au bout de quelques minutes tu obtiens une adresse `https://fpsopps.onrender.com` (ou similaire).
+  4. Crée une partie, copie le lien du salon et envoie-le à ton ami : il s'ouvre directement dans le navigateur, sans rien installer.
+
+  Remarque : l'offre gratuite de Render met le serveur en veille après un moment sans activité. La première connexion peut alors prendre une cinquantaine de secondes.
+- **Autre hébergeur** : tout hébergeur qui lance Node 18+ avec WebSocket convient (Railway, Fly.io…). Le serveur écoute sur le port défini par la variable `PORT`.
 
 ## Commandes
 
@@ -50,6 +57,7 @@ Puis ouvre <http://localhost:3000>, clique sur **Créer une partie** et copie le
 ## Structure
 
 ```
+render.yaml        Configuration de déploiement en ligne (Render)
 server.js           Serveur HTTP + WebSocket : salons, manches, dégâts, goulag, armes, chat
 shared/maps.js      Armes, maps (boîtes, points de départ, armes cachées) et goulag
 public/index.html   Interface : menu, salon, HUD, tableau de fin

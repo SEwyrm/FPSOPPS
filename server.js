@@ -32,6 +32,7 @@ const MIME = {
 // ---------- HTTP (fichiers statiques) ----------
 const server = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
+  if (pathname === '/healthz') { res.writeHead(200, { 'Content-Type': 'text/plain' }).end('ok'); return; }
   let file;
   if (pathname === '/') file = join(PUBLIC, 'index.html');
   else if (pathname.startsWith('/shared/')) file = join(SHARED, pathname.slice('/shared/'.length));

@@ -1,0 +1,12 @@
+# Déploiement en un clic sur Render (Blueprint) : le jeu est alors jouable sur le web avec un lien.
+services:
+  - type: web
+    name: fpsopps
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
