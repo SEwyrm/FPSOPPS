@@ -309,7 +309,9 @@ function startGulag(room, killer, victim) {
     p.inGulag = true;
     p.alive = true;
     p.hp = 100;
-    spawns[p.id] = [...GULAG.spawns[i]];
+    p.pos = [...GULAG.spawns[i]];
+    p.lastMoveAt = Date.now();
+    spawns[p.id] = [...p.pos];
   });
   everyone(room, { type: 'gulagStart', a: killer.id, b: victim.id, spawns });
   room.gulag.timer = schedule(room, () => endGulag(room, null), GULAG_MS);
@@ -330,6 +332,7 @@ function endGulag(room, winnerId) {
     p.alive = true;
     p.hp = 100;
     p.pos = [...map.spawns[picks[i]]];
+    p.lastMoveAt = Date.now();
     spawns[id] = [...p.pos];
   });
   if (winnerId) room.players.get(winnerId).gulagWins++;
@@ -366,7 +369,7 @@ function handleMove(room, p, msg) {
   const dx = v[0] - p.pos[0], dy = v[1] - p.pos[1], dz = v[2] - p.pos[2];
   const horizontal = Math.hypot(dx, dz);
   // Limite la vitesse et les téléportations, avec une petite marge pour la latence réseau.
-  if (horizontal > MAX_MOVE_SPEED * dt + 0.85 || Math.abs(dy) > 2.2 || v.some(n => Math.abs(n) > MAX_COORD)) return;
+  if (horizontal > MAX_MOVE_SPEED * dt + 0.85 || Math.abs(dy) > 2.2 || v.some(n => Math.abs(n) > (p.inGulag ? 530 : MAX_COORD))) return;
   const boxes = p.inGulag ? GULAG.boxes : MAPS[room.mapIdx].boxes;
   const blocked = boxes.some(b => {
     const minx=b.p[0]-b.s[0]/2, maxx=b.p[0]+b.s[0]/2;
