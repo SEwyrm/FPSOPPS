@@ -1,11 +1,11 @@
-// FPS OPPS — logique de jeu partagée : salons, manches, goulag, tirs, validation serveur.
+// FPS OPPS — logique de jeu partagée : salons, manches, tirs, validation serveur.
 // Utilisée par le serveur Node (server.js) et par le Durable Object Cloudflare (worker.js).
 // Ne dépend d'aucune API Node : seulement un objet { readyState, send() } par connexion.
-import { MAPS, WEAPONS, GULAG } from './maps.js';
+import { MAPS, WEAPONS } from './maps.js';
 
 const ROUND_MS = 180_000;        // 3 minutes par manche
 const BETWEEN_MS = 7_000;        // pause entre deux manches
-const GULAG_MS = 45_000;         // durée maximale d'un duel goulag
+const RESPAWN_MS = 3000;          // délai avant réapparition après élimination
 const PICKUP_RESPAWN_MS = 40_000;
 const RECONNECT_MS = 60_000;     // délai pour revenir dans la partie après une coupure
 const PICKUP_RANGE2 = 9;         // 3 m (au carré)
@@ -67,7 +67,6 @@ function createRoom(forcedCode) {
     mapIdx: 0,
     mapOrder: [],          // maps tirées au sort pour la partie
     weapons: new Map(),    // id arme -> disponible ?
-    gulag: null,           // { a, b, timer }
     timers: new Set(),
   };
   rooms.set(code, room);
@@ -80,7 +79,7 @@ function sanitizeName(n) {
 
 function playerList(room) {
   return [...room.players.values()].map((p) => ({
-    id: p.id, name: p.name, ready: p.ready, kills: p.kills, gulagWins: p.gulagWins,
+    id: p.id, name: p.name, ready: p.ready, kills: p.kills,
   }));
 }
 
@@ -102,8 +101,8 @@ function handleJoin(ws, msg) {
   }
   const p = {
     id: String(nextPlayerId++), ws, token: randomToken(), graceTimer: null, name: sanitizeName(msg.name),
-    ready: false, kills: 0, gulagWins: 0,
-    hp: 100, alive: true, inGulag: false, pos: [0, 0, 0], yaw: 0, pitch: 0, lastMoveAt: Date.now(), lastShotAt: 0,
+    ready: false, kills: 0,
+    hp: 100, alive: true, pos: [0, 0, 0], yaw: 0, pitch: 0, lastMoveAt: Date.now(), lastShotAt: 0,
   };
   room.players.set(p.id, p);
   ws.playerId = p.id;
@@ -135,9 +134,8 @@ function dropPlayer(room, p) {
   }
   if (room.phase === 'round' || room.phase === 'between') {
     clearAll(room);
-    room.gulag = null;
     room.phase = 'lobby';
-    for (const q of room.players.values()) { q.ready = false; q.inGulag = false; }
+    for (const q of room.players.values()) q.ready = false;
     everyone(room, { type: 'abandon', name: p.name });
   }
   broadcastLobby(room);
@@ -161,7 +159,7 @@ function handleRejoin(ws, msg) {
     send(ws, {
       type: 'resume', round: room.round, rounds: ROUNDS, mapIdx: room.mapIdx,
       remainingMs: Math.max(0, room.endsAt - Date.now()), pos: p.pos, hp: p.hp, alive: p.alive,
-      inGulag: p.inGulag, weapons: Object.fromEntries(room.weapons),
+      weapons: Object.fromEntries(room.weapons),
       kills: p.kills, oppKills: opp ? opp.kills : 0,
     });
   }
@@ -177,7 +175,7 @@ function handleReady(room, p) {
 
 // ---------- Partie : manches ----------
 function startMatch(room) {
-  for (const p of room.players.values()) { p.kills = 0; p.gulagWins = 0; }
+  for (const p of room.players.values()) p.kills = 0;
   room.round = 0;
   const order = shuffle(MAPS.map((_, i) => i));
   room.mapOrder = Array.from({ length: ROUNDS }, (_, i) => order[i % order.length]);
@@ -188,7 +186,6 @@ function startRound(room) {
   room.round++;
   room.mapIdx = room.mapOrder[room.round - 1];
   room.phase = 'round';
-  room.gulag = null;
   const map = MAPS[room.mapIdx];
   room.weapons = new Map(map.weapons.map((w) => [w.id, true]));
 
@@ -197,7 +194,6 @@ function startRound(room) {
   [...room.players.values()].forEach((p, i) => {
     p.ready = false;
     p.alive = true;
-    p.inGulag = false;
     p.hp = 100;
     p.pos = [...map.spawns[picks[i]]];
     spawns[p.id] = [...p.pos];
@@ -219,9 +215,7 @@ function startRound(room) {
 function endRound(room) {
   if (room.phase !== 'round') return;
   clearAll(room);
-  room.gulag = null;
   room.phase = 'between';
-  for (const p of room.players.values()) p.inGulag = false;
   everyone(room, { type: 'roundEnd', round: room.round, rounds: ROUNDS, scores: playerList(room) });
   if (room.round >= ROUNDS) schedule(room, () => endMatch(room), BETWEEN_MS);
   else schedule(room, () => startRound(room), BETWEEN_MS);
@@ -277,7 +271,6 @@ function handleHit(room, shooter, msg) {
   if (room.phase !== 'round' || !shooter.alive) return;
   const target = room.players.get(String(msg.target));
   if (!target || target === shooter || !target.alive) return;
-  if (shooter.inGulag !== target.inGulag || (shooter.inGulag && !room.gulag)) return;
   const weaponName = String(msg.weapon || '');
   const w = WEAPONS[weaponName];
   if (!w) return;
@@ -302,7 +295,7 @@ function handleHit(room, shooter, msg) {
   if (perpendicular > 0.85 + along * Math.tan(w.spread + 0.035)) return;
 
   // Contrôle de ligne de vue : un mur bloque le tir.
-  const boxes = shooter.inGulag ? GULAG.boxes : MAPS[room.mapIdx].boxes;
+  const boxes = MAPS[room.mapIdx].boxes;
   const obstruction = boxes.some((b) => {
     const t = rayBox(origin, dir, b);
     return t > 0.05 && t < along - 0.45;
@@ -313,53 +306,31 @@ function handleHit(room, shooter, msg) {
   target.hp = Math.max(0, target.hp - w.dmg);
   everyone(room, { type: 'hp', id: target.id, hp: target.hp });
   if (target.hp > 0) return;
-  if (target.inGulag) { endGulag(room, shooter.id); return; }
   target.alive = false;
   shooter.kills++;
   everyone(room, { type: 'kill', killer: shooter.id, victim: target.id, killerName: shooter.name, victimName: target.name });
-  startGulag(room, shooter, target);
+  schedule(room, () => respawn(room, target.id), RESPAWN_MS);
 }
 
-function startGulag(room, killer, victim) {
-  room.gulag = { a: killer.id, b: victim.id, timer: null };
-  const spawns = {};
-  [killer, victim].forEach((p, i) => {
-    p.inGulag = true;
-    p.alive = true;
-    p.hp = 100;
-    p.pos = [...GULAG.spawns[i]];
-    p.lastMoveAt = Date.now();
-    spawns[p.id] = [...p.pos];
-  });
-  everyone(room, { type: 'gulagStart', a: killer.id, b: victim.id, spawns });
-  room.gulag.timer = schedule(room, () => endGulag(room, null), GULAG_MS);
-}
-
-function endGulag(room, winnerId) {
-  const g = room.gulag;
-  if (!g) return;
-  cancel(room, g.timer);
-  room.gulag = null;
+// Réapparition après élimination : point d'apparition le plus éloigné de l'adversaire
+function respawn(room, id) {
+  if (room.phase !== 'round') return;
+  const p = room.players.get(id);
+  if (!p || p.alive) return;
   const map = MAPS[room.mapIdx];
-  const picks = shuffle(map.spawns.map((_, i) => i));
-  const spawns = {};
-  [g.a, g.b].forEach((id, i) => {
-    const p = room.players.get(id);
-    if (!p) return;
-    p.inGulag = false;
-    p.alive = true;
-    p.hp = 100;
-    p.pos = [...map.spawns[picks[i]]];
-    p.lastMoveAt = Date.now();
-    spawns[id] = [...p.pos];
-  });
-  if (winnerId) room.players.get(winnerId).gulagWins++;
-  everyone(room, { type: 'gulagEnd', winner: winnerId, spawns });
+  const others = [...room.players.values()].filter((q) => q.id !== id);
+  const dist = (s) => others.reduce((m, q) => Math.max(m, Math.hypot(s[0] - q.pos[0], s[2] - q.pos[2])), 0);
+  const spawn = [...map.spawns].sort((a, b) => dist(b) - dist(a))[0];
+  p.alive = true;
+  p.hp = 100;
+  p.pos = [...spawn];
+  p.lastMoveAt = Date.now();
+  everyone(room, { type: 'respawn', id, pos: [...spawn] });
 }
 
 // ---------- Armes cachées ----------
 function handlePickup(room, p, msg) {
-  if (room.phase !== 'round' || !p.alive || p.inGulag) return;
+  if (room.phase !== 'round' || !p.alive) return;
   const spot = MAPS[room.mapIdx].weapons.find((w) => w.id === msg.id);
   if (!spot || room.weapons.get(spot.id) !== true) return;
   const dx = p.pos[0] - spot.pos[0];
@@ -387,8 +358,8 @@ function handleMove(room, p, msg) {
   const dx = v[0] - p.pos[0], dy = v[1] - p.pos[1], dz = v[2] - p.pos[2];
   const horizontal = Math.hypot(dx, dz);
   // Limite la vitesse et les téléportations, avec une petite marge pour la latence réseau.
-  if (horizontal > MAX_MOVE_SPEED * dt + 0.85 || Math.abs(dy) > 2.2 || v.some(n => Math.abs(n) > (p.inGulag ? 530 : MAX_COORD))) return;
-  const boxes = p.inGulag ? GULAG.boxes : MAPS[room.mapIdx].boxes;
+  if (horizontal > MAX_MOVE_SPEED * dt + 0.85 || Math.abs(dy) > 2.2 || v.some(n => Math.abs(n) > MAX_COORD)) return;
+  const boxes = MAPS[room.mapIdx].boxes;
   const blocked = boxes.some(b => {
     const minx=b.p[0]-b.s[0]/2, maxx=b.p[0]+b.s[0]/2;
     const minz=b.p[2]-b.s[2]/2, maxz=b.p[2]+b.s[2]/2;

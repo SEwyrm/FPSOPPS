@@ -1,6 +1,6 @@
 // FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
 import * as THREE from 'three';
-import { MAPS, WEAPONS, GULAG } from './shared/maps.js';
+import { MAPS, WEAPONS } from './shared/maps.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createGameCore } from './shared/game-core.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -26,8 +26,8 @@ let lobbyPlayers = [];
 let builtMapIdx = -1;
 let roundEndsAt = 0;
 let myKills = 0, oppKills = 0;
-let inGulag = false, chatOpen = false;
-let mapBoxes = [], gulagBoxes = [], activeBoxes = [];
+let chatOpen = false;
+let mapBoxes = [], activeBoxes = [];
 let available = new Map();       // id arme -> disponible
 let spotDefs = [];
 let gunKick = 0;
@@ -76,8 +76,8 @@ function chatLine(name, text) {
 }
 
 function scoreTable(list) {
-  return `<table><tr><th>Joueur</th><th>Éliminations</th><th>Duels gagnés</th></tr>${list
-    .map((s) => `<tr><td>${esc(s.name)}${s.id === myId ? ' (toi)' : ''}</td><td>${s.kills}</td><td>${s.gulagWins}</td></tr>`)
+  return `<table><tr><th>Joueur</th><th>Éliminations</th></tr>${list
+    .map((s) => `<tr><td>${esc(s.name)}${s.id === myId ? ' (toi)' : ''}</td><td>${s.kills}</td></tr>`)
     .join('')}</table>`;
 }
 
@@ -97,7 +97,7 @@ function renderLobby() {
 function leaveToLobby() {
   phase = 'lobby';
   roundEndsAt = 0;
-  if (builtMapIdx >= 0) setMode(false);
+  if (builtMapIdx >= 0) setMode();
   me.wantFire = false;
   document.exitPointerLock();
   chatOpen = false;
@@ -271,16 +271,6 @@ const toAABB = (b) => ({
   minz: b.p[2] - b.s[2] / 2, maxz: b.p[2] + b.s[2] / 2,
 });
 
-// Goulag : construite une seule fois, loin des cartes
-const gulagGroup = new THREE.Group();
-const gFloor = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), new THREE.MeshStandardMaterial({ color: 0x222226, roughness: 1 }));
-gFloor.rotation.x = -Math.PI / 2;
-gFloor.position.set(GULAG.center[0], 0.01, GULAG.center[2]);
-gulagGroup.add(gFloor);
-GULAG.boxes.forEach((b) => addBox(gulagGroup, b));
-scene.add(gulagGroup);
-gulagBoxes = GULAG.boxes.map(toAABB);
-
 // Carte courante
 let mapGroup = null;
 // Coffre d'arme : caisse métallique avec une bande de couleur selon l'arme
@@ -425,21 +415,15 @@ function buildMap(idx) {
   builtMapIdx = idx;
 }
 
-function setMode(g) {
-  inGulag = g;
-  activeBoxes = g ? gulagBoxes : mapBoxes;
-  if (g) {
-    scene.background = new THREE.Color(GULAG.bg);
-    scene.fog = new THREE.Fog(GULAG.bg, 20, 70);
-  } else {
-    const map = MAPS[builtMapIdx];
-    scene.background = new THREE.Color(map.bg);
-    scene.fog = new THREE.Fog(map.bg, ...(map.fog || [35, 130]));
-  }
+function setMode() {
+  activeBoxes = mapBoxes;
+  const map = MAPS[builtMapIdx];
+  scene.background = new THREE.Color(map.bg);
+  scene.fog = new THREE.Fog(map.bg, ...(map.fog || [35, 130]));
   // Ambiance sonore : seulement dans la maison
-  if (!g && MAPS[builtMapIdx]?.id === 'maison') { audioReady(); startAmbience(); } else stopAmbience();
+  if (MAPS[builtMapIdx]?.id === 'maison') { audioReady(); startAmbience(); } else stopAmbience();
   // Éclairage : lumière générale par défaut, ambiance rouge propre à la maison
-  const m = g ? null : MAPS[builtMapIdx];
+  const m = MAPS[builtMapIdx];
   hemi.color.set(m?.hemi?.color ?? 0xffffff);
   hemi.groundColor.set(m?.hemi?.ground ?? 0x445566);
   hemi.intensity = m?.hemi?.intensity ?? 1.7;
@@ -447,8 +431,8 @@ function setMode(g) {
 }
 
 function renderScoreboard() {
-  const rows = lobbyPlayers.map((p) => `<tr><td>${esc(p.name)}${p.id === myId ? ' (toi)' : ''}</td><td>${p.id === myId ? myKills : oppKills}</td><td>${p.gulagWins}</td></tr>`).join('');
-  $('scoreboard').innerHTML = `<h3>Scores · Manche ${roundInfoText()}</h3><table><tr><th>Joueur</th><th>Éliminations</th><th>Duels gagnés</th></tr>${rows}</table>`;
+  const rows = lobbyPlayers.map((p) => `<tr><td>${esc(p.name)}${p.id === myId ? ' (toi)' : ''}</td><td>${p.id === myId ? myKills : oppKills}</td></tr>`).join('');
+  $('scoreboard').innerHTML = `<h3>Scores · Manche ${roundInfoText()}</h3><table><tr><th>Joueur</th><th>Éliminations</th></tr>${rows}</table>`;
 }
 const roundInfoText = () => $('round').textContent.replace('Manche ', '');
 
@@ -873,7 +857,7 @@ function nearestSpot() {
 }
 
 function tryPickup() {
-  if (phase !== 'play' || !me.alive || inGulag) return;
+  if (phase !== 'play' || !me.alive) return;
   const w = nearestSpot();
   if (w) sendMsg({ type: 'pickup', id: w.id });
 }
@@ -953,7 +937,7 @@ function updateHud(now) {
   $('mag').textContent = slot ? (me.reloadSlot !== null ? '…' : slot.mag) : '';
   $('res').textContent = slot ? `/ ${slot.res}` : '';
   if ($('scoreboard').classList.contains('hidden') === false) renderScoreboard();
-  const near = !inGulag && me.alive ? nearestSpot() : null;
+  const near = me.alive ? nearestSpot() : null;
   $('prompt').textContent = near ? `[E] Ramasser ${WEAPONS[near.weapon].name}` : '';
   const locked = document.pointerLockElement === canvas || touchMode;
   $('hint').classList.toggle('hidden', touchMode || (document.pointerLockElement === canvas) || chatOpen);
@@ -972,7 +956,7 @@ function startRound(m) {
     r.target = [...s];
     r.fresh = false;
   }
-  setMode(false);
+  setMode();
   spawnMe(m.spawns[myId]);
   phase = 'play';
   roundEndsAt = performance.now() + m.remainingMs;
@@ -986,35 +970,28 @@ function onKill(m) {
   else oppKills++;
   if (m.victim === myId) {
     me.alive = false;
-    banner('Éliminé ! Direction la goulag…', 4000);
+    banner('Éliminé ! Réapparition dans quelques secondes…', 3000);
   }
   feed(`${esc(m.killerName)} ➜ ${esc(m.victimName)}`);
 }
 
-function onGulagStart(m) {
-  if (m.a !== myId && m.b !== myId) return;
-  setMode(true);
-  const s = m.spawns[myId];
-  spawnMe(s, s[0] < GULAG.center[0] ? -Math.PI / 2 : Math.PI / 2);
-  banner('LA GOULAG — 1 contre 1 !', 4000);
-}
-
-function onGulagEnd(m) {
-  if (!inGulag) return;
-  setMode(false);
-  spawnMe(m.spawns[myId]);
-  banner(
-    m.winner === myId ? 'Duel gagné ! Retour sur la carte'
-      : m.winner ? 'Duel perdu… retour sur la carte'
-        : 'Temps écoulé : retour sur la carte',
-    3500,
-  );
+function onRespawn(m) {
+  if (m.id === myId) {
+    spawnMe(m.pos);
+    me.alive = true;
+    me.hp = 100;
+    banner('Réapparu', 1500);
+  } else {
+    const r = ensureRemote(m.id);
+    r.group.position.set(m.pos[0], m.pos[1], m.pos[2]);
+    r.target = [...m.pos];
+    r.fresh = false;
+  }
 }
 
 function onRoundEnd(m) {
   phase = 'between';
   roundEndsAt = 0;
-  if (inGulag) setMode(false);
   me.wantFire = false;
   document.exitPointerLock();
   $('endTitle').textContent = `Manche ${m.round}/${m.rounds} terminée`;
@@ -1026,7 +1003,6 @@ function onRoundEnd(m) {
 function onMatchEnd(m) {
   phase = 'end';
   roundEndsAt = 0;
-  if (inGulag) setMode(false);
   me.wantFire = false;
   document.exitPointerLock();
   $('endTitle').textContent = m.winner ? `${m.winner} remporte la partie !` : 'Égalité !';
@@ -1052,7 +1028,7 @@ function handle(m) {
       if (builtMapIdx !== m.mapIdx) buildMap(m.mapIdx);
       available = new Map(Object.entries(m.weapons));
       refreshSpots();
-      setMode(!!m.inGulag);
+      setMode();
       phase = 'play';
       roundEndsAt = performance.now() + m.remainingMs;
       myKills = m.kills; oppKills = m.oppKills;
@@ -1115,8 +1091,7 @@ function handle(m) {
       }
       break;
     case 'kill': onKill(m); break;
-    case 'gulagStart': onGulagStart(m); break;
-    case 'gulagEnd': onGulagEnd(m); break;
+    case 'respawn': onRespawn(m); break;
     case 'pickupOk':
       me.slots[1] = { weapon: m.weapon, mag: WEAPONS[m.weapon].mag, res: WEAPONS[m.weapon].reserve };
       switchSlot(1);
