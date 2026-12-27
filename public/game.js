@@ -11,7 +11,7 @@ const GRAV = 24, JUMP = 8.5;
 const SEND_EVERY = 90;           // ms entre deux envois de position
 const PICK_RANGE2 = 9;           // 3 m au carré
 const PALETTE = [0xe06c75, 0x61afef, 0x98c379, 0xe5c07b];
-const GUN_POS = [0.22, -0.2, -0.35];
+const GUN_POS = [0.2, -0.24, -0.4];
 const GUN_SIZE = { pistol: [0.12, 0.16, 0.4], smg: [0.13, 0.14, 0.55], shotgun: [0.16, 0.14, 0.8], sniper: [0.1, 0.12, 1.0] };
 
 const $ = (id) => document.getElementById(id);
@@ -126,11 +126,16 @@ scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(20, 40, 10);
 scene.add(sun);
-window.addEventListener('resize', () => {
+// Position latérale de l'arme : plus au centre sur un écran étroit (téléphone en portrait)
+let gunX = GUN_POS[0];
+function onResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   camera.aspect = window.innerWidth / window.innerHeight;
+  gunX = camera.aspect < 1 ? 0.1 : GUN_POS[0];
   camera.updateProjectionMatrix();
-});
+}
+window.addEventListener('resize', onResize);
+onResize();
 
 const boxGeo = new THREE.BoxGeometry(1, 1, 1);
 // ---------- Textures procédurales de la maison ----------
@@ -183,14 +188,25 @@ const TEXTURES = {
     grime(g, s, 0.4);
   }),
   plaster: () => canvasTex((g, s) => {
-    g.fillStyle = '#342a24'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#8c8176'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.05})`; g.fillRect(Math.random() * s, Math.random() * s, 40, 40); }
     g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 1.5;
     for (let i = 0; i < 14; i++) { g.beginPath(); let x = Math.random() * s, y = Math.random() * s; g.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (Math.random() - 0.5) * 30; y += (Math.random() - 0.5) * 30; g.lineTo(x, y); } g.stroke(); }
     grime(g, s, 0.4);
   }),
 };
+// Vraies textures (licence MIT, three.js examples) : parquet et brique
+const FILE_TEX = { hardwood: 'textures/hardwood2_diffuse.jpg', brick: 'textures/brick_diffuse.jpg' };
 function texFor(kind) {
-  if (!TEX_CACHE[kind]) TEX_CACHE[kind] = TEXTURES[kind]();
+  if (!TEX_CACHE[kind]) {
+    if (FILE_TEX[kind]) {
+      const t = new THREE.TextureLoader().load(FILE_TEX[kind]);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+      TEX_CACHE[kind] = t;
+    } else {
+      TEX_CACHE[kind] = TEXTURES[kind]();
+    }
+  }
   return TEX_CACHE[kind];
 }
 // Regroupe les boîtes par matériau : quelques meshes au lieu de centaines (indispensable sur mobile)
@@ -291,13 +307,13 @@ function buildMap(idx) {
   mapGroup = new THREE.Group();
   const size = map.size || 64;
   const floorTex = map.floorTex ? texFor(map.floorTex).clone() : null;
-  if (floorTex) { floorTex.repeat.set(size / 2, size / 2); floorTex.needsUpdate = true; }
+  if (floorTex) { floorTex.repeat.set(size / 3, size / 3); floorTex.needsUpdate = true; }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: map.floor, map: floorTex, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2;
   mapGroup.add(floor);
   if (map.ceiling) {
     const roofTex = map.ceilingTex ? texFor(map.ceilingTex).clone() : null;
-    if (roofTex) { roofTex.repeat.set(size / 3, size / 3); roofTex.needsUpdate = true; }
+    if (roofTex) { roofTex.repeat.set(size / 4, size / 4); roofTex.needsUpdate = true; }
     const roof = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x17120e, map: roofTex, roughness: 1, side: THREE.DoubleSide }));
     roof.rotation.x = Math.PI / 2;
     roof.position.y = map.ceiling;
@@ -305,7 +321,7 @@ function buildMap(idx) {
   }
   // Lampes d'ambiance : seules sources de lumière dans la maison
   for (const [x, y, z] of map.lamps || []) {
-    const l = new THREE.PointLight(map.lampColor || 0xffc27a, map.lampIntensity || 22, 24, 1.3);
+    const l = new THREE.PointLight(map.lampColor || 0xffc27a, map.lampIntensity || 22, 30, 1.3);
     l.position.set(x, y, z);
     mapGroup.add(l);
   }
@@ -520,7 +536,7 @@ function remoteBox(r) {
 // Arme en main (vue première personne)
 const gunRoot = new THREE.Group();
 camera.add(gunRoot);
-const GUN_TIP = { pistol: -0.33, smg: -0.6, shotgun: -0.96, sniper: -1.0 };
+const GUN_TIP = { pistol: -0.33, smg: -1.0, shotgun: -0.96, sniper: -1.0 };
 const muzzle = new THREE.Mesh(
   new THREE.PlaneGeometry(0.3, 0.3),
   new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false }),
@@ -543,12 +559,18 @@ function gunParts(weapon, root) {
       P(0.02, 0.03, 0.02, 0, 0.1, -0.02, steel);
       break;
     case 'smg':
-      P(0.085, 0.13, 0.42, 0, 0, -0.24, polymer);
-      C(0.025, 0.28, 0, 0.02, -0.5, steel);
-      P(0.035, 0.05, 0.07, 0, 0.09, -0.05, steel);
-      P(0.06, 0.2, 0.09, 0, -0.18, -0.22, accent);
-      P(0.06, 0.16, 0.08, 0, -0.14, -0.04, polymer);
-      P(0.06, 0.1, 0.2, 0, -0.01, 0.12, wood);
+      // Fusil d'assaut : récepteur, garde-main, canon, hausse, lunette, chargeur, crosse
+      P(0.085, 0.13, 0.5, 0, 0, -0.26, polymer);
+      P(0.07, 0.1, 0.24, 0, 0.0, -0.66, polymer);
+      C(0.022, 0.2, 0, 0.02, -0.86, dark);
+      P(0.04, 0.05, 0.1, 0, 0.02, -0.99, dark);
+      P(0.1, 0.02, 0.12, 0, 0.1, -0.05, accent);
+      P(0.06, 0.04, 0.22, 0, 0.09, -0.3, dark);
+      C(0.03, 0.24, 0, 0.17, -0.2, dark);
+      P(0.07, 0.25, 0.08, 0, -0.2, -0.22, dark);
+      P(0.065, 0.2, 0.08, 0, -0.14, 0.01, polymer);
+      P(0.085, 0.14, 0.42, 0, -0.01, 0.4, wood);
+      P(0.085, 0.07, 0.09, 0, 0.06, 0.2, polymer);
       break;
     case 'shotgun':
       P(0.09, 0.12, 0.6, 0, 0, -0.32, polymer);
@@ -571,6 +593,29 @@ function buildGun(weapon) {
   gunParts(weapon, gunRoot);
   gunRoot.add(muzzle);
   muzzle.position.set(0, 0.02, GUN_TIP[weapon]);
+  addArms(gunRoot, weapon);
+}
+// Bras (manches) et mains du joueur, dans l'espace de l'arme
+function limb(a, b, r, m, root) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.9, d.length(), 10), m);
+  mesh.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+  root.add(mesh);
+  return mesh;
+}
+function addArms(root, weapon) {
+  const sleeve = new THREE.MeshStandardMaterial({ color: 0x2c3129, roughness: 0.95 });
+  const glove = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.85 });
+  const grip = [0.1, -0.2, 0.1];
+  const fore = [-0.06, -0.12, GUN_TIP[weapon] * 0.6];
+  limb([0.3, -0.42, 0.5], grip, 0.062, sleeve, root);
+  limb([0.02, -0.52, 0.42], fore, 0.058, sleeve, root);
+  for (const p of [grip, fore]) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.05, 10, 8), glove);
+    s.position.set(...p);
+    root.add(s);
+  }
 }
 function makeGunModel(weapon) { const g = new THREE.Group(); gunParts(weapon, g); return g; }
 
@@ -892,7 +937,7 @@ function updateView(dt) {
   camera.rotation.set(me.pitch, me.yaw, 0);
   gunKick = Math.max(0, gunKick - dt * 0.8);
   const t = performance.now() / 1000, bob = me.moving ? 1 : 0;
-  gunRoot.position.set(GUN_POS[0] + Math.cos(t * 9) * 0.004 * bob, GUN_POS[1] - gunKick * 0.35 + Math.sin(t * 9) * 0.006 * bob, GUN_POS[2] + gunKick);
+  gunRoot.position.set(gunX + Math.cos(t * 9) * 0.004 * bob, GUN_POS[1] - gunKick * 0.35 + Math.sin(t * 9) * 0.006 * bob, GUN_POS[2] + gunKick);
   drawT = Math.max(0, drawT - dt);
   const reloadTilt = me.reloadSlot !== null ? -0.35 : 0;
   gunRoot.rotation.z += (reloadTilt - gunRoot.rotation.z) * Math.min(1, dt * 8);
