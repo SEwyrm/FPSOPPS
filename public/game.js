@@ -1,8 +1,8 @@
 // FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
 import * as THREE from 'three';
-import { MAPS, WEAPONS } from './shared/maps.js';
+import { MAPS, WEAPONS } from './shared/maps.js?v=fps2';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createGameCore } from './shared/game-core.js';
+import { createGameCore } from './shared/game-core.js?v=fps2';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
