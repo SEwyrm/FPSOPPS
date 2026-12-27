@@ -306,15 +306,16 @@ function buildMap(idx) {
   }
   mapGroup = new THREE.Group();
   const size = map.size || 64;
+  const sizeX = map.sizeX || size, sizeZ = map.sizeZ || size;
   const floorTex = map.floorTex ? texFor(map.floorTex).clone() : null;
-  if (floorTex) { floorTex.repeat.set(size / 3, size / 3); floorTex.needsUpdate = true; }
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: map.floor, map: floorTex, roughness: 1 }));
+  if (floorTex) { floorTex.repeat.set(sizeX / 3, sizeZ / 3); floorTex.needsUpdate = true; }
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(sizeX, sizeZ), new THREE.MeshStandardMaterial({ color: map.floor, map: floorTex, roughness: 1 }));
   floor.rotation.x = -Math.PI / 2;
   mapGroup.add(floor);
   if (map.ceiling) {
     const roofTex = map.ceilingTex ? texFor(map.ceilingTex).clone() : null;
-    if (roofTex) { roofTex.repeat.set(size / 4, size / 4); roofTex.needsUpdate = true; }
-    const roof = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshStandardMaterial({ color: 0x17120e, map: roofTex, roughness: 1, side: THREE.DoubleSide }));
+    if (roofTex) { roofTex.repeat.set(sizeX / 4, sizeZ / 4); roofTex.needsUpdate = true; }
+    const roof = new THREE.Mesh(new THREE.PlaneGeometry(sizeX, sizeZ), new THREE.MeshStandardMaterial({ color: 0x17120e, map: roofTex, roughness: 1, side: THREE.DoubleSide }));
     roof.rotation.x = Math.PI / 2;
     roof.position.y = map.ceiling;
     mapGroup.add(roof);
@@ -466,7 +467,7 @@ characterReady.then(() => remotes.forEach((r) => attachCharacter(r)));
 function attachCharacter(r) {
   if (!characterGltf || r.model) return;
   const model = SkeletonUtils.clone(characterGltf.scene);
-  model.rotation.y = Math.PI; // le modèle regarde vers l'avant du jeu (-Z)
+  model.rotation.y = 0; // le modèle Soldier regarde vers -Z, comme l'avant du jeu (yaw = 0)
   r.group.clear();
   r.group.add(model);
   model.traverse((o) => { if (!r.hand && /RightHand$/.test(o.name)) r.hand = o; });
@@ -733,7 +734,7 @@ function finishReload() {
 // Audio procédural léger : aucun fichier externe requis.
 let audioCtx = null;
 
-// Ambiance de la maison : pluie lointaine, grondement grave et grincements rares (sans sursaut)
+// Ambiance de la maison : souffle de vent très léger et feutré, sans grincements ni sursauts
 let ambience = null;
 function startAmbience() {
   if (ambience || !audioCtx || audioCtx.state === 'closed') return;
@@ -741,36 +742,25 @@ function startAmbience() {
   const ctx = audioCtx, t = ctx.currentTime;
   const master = ctx.createGain();
   master.gain.setValueAtTime(0.0001, t);
-  master.gain.exponentialRampToValueAtTime(1, t + 4);
+  master.gain.exponentialRampToValueAtTime(0.5, t + 5);
   master.connect(ctx.destination);
-  // Pluie : bruit blanc filtré
-  const len = ctx.sampleRate * 3, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-  const rain = ctx.createBufferSource(); rain.buffer = buf; rain.loop = true;
-  const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
-  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 4200;
-  const rg = ctx.createGain(); rg.gain.value = 0.06;
-  rain.connect(hp).connect(lp).connect(rg).connect(master); rain.start();
-  // Grondement grave, très filtré
-  const dl = ctx.createBiquadFilter(); dl.type = 'lowpass'; dl.frequency.value = 170; dl.Q.value = 4;
-  const dg = ctx.createGain(); dg.gain.value = 0.12; dl.connect(dg).connect(master);
-  const drones = [41.2, 41.6, 61.9].map((f) => { const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.connect(dl); o.start(); return o; });
-  // Grincements rares et doux
-  const creak = () => {
-    const o = ctx.createOscillator(), g = ctx.createGain(), n = ctx.currentTime;
-    o.type = 'triangle'; const f = 150 + Math.random() * 90;
-    o.frequency.setValueAtTime(f, n); o.frequency.linearRampToValueAtTime(f * 1.35, n + 0.7);
-    g.gain.setValueAtTime(0.0001, n); g.gain.exponentialRampToValueAtTime(0.025, n + 0.2); g.gain.exponentialRampToValueAtTime(0.0001, n + 0.9);
-    o.connect(g).connect(master); o.start(n); o.stop(n + 1);
-  };
-  const timer = setInterval(() => { if (Math.random() < 0.5) creak(); }, 9000);
+  // Souffle : bruit filtré grave, volume qui monte et descend très lentement
+  const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; d[i] = last * 6; }
+  const wind = ctx.createBufferSource(); wind.buffer = buf; wind.loop = true;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500; lp.Q.value = 0.5;
+  const wg = ctx.createGain(); wg.gain.value = 0.035;
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.05;
+  const lfoAmp = ctx.createGain(); lfoAmp.gain.value = 0.012;
+  lfo.connect(lfoAmp).connect(wg.gain); lfo.start();
+  wind.connect(lp).connect(wg).connect(master); wind.start();
   ambience = {
     stop() {
-      clearInterval(timer);
       const n = ctx.currentTime;
       master.gain.cancelScheduledValues(n); master.gain.setValueAtTime(master.gain.value, n);
       master.gain.exponentialRampToValueAtTime(0.0001, n + 1);
-      setTimeout(() => { rain.stop(); drones.forEach((o) => o.stop()); master.disconnect(); }, 1200);
+      setTimeout(() => { wind.stop(); lfo.stop(); master.disconnect(); }, 1200);
     },
   };
 }

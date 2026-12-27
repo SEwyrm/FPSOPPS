@@ -26,12 +26,13 @@ const HS = 20;        // demi-côté de la maison
 const WT = 0.25;      // épaisseur des murs
 const WH = 3;         // hauteur des murs
 const DOOR_W = 1.3;   // largeur des ouvertures de porte
+const XK = 1.3;       // élargissement de la maison sur l'axe X (plus large que profonde)
 
 // Mur (boîtes) : partie basse en lambris, partie haute en tex. Une seule boîte par morceau.
 function wallPiece(p, s, tex) {
   return [
-    { p: [p[0], 0.5, p[2]], s: [s[0], 1, s[2]], c: 0xffffff, tex: 'wainscot' },
-    { p: [p[0], 2, p[2]], s: [s[0], 2, s[2]], c: 0xffffff, tex },
+    { wall: true, p: [p[0], 0.5, p[2]], s: [s[0], 1, s[2]], c: 0xffffff, tex: 'wainscot' },
+    { wall: true, p: [p[0], 2, p[2]], s: [s[0], 2, s[2]], c: 0xffffff, tex },
   ];
 }
 // Ligne de mur : axe 'x' (mur à x = fixed, de z=a à z=b) ou 'z' (mur à z = fixed, de x=a à x=b).
@@ -63,7 +64,7 @@ function deco(x, y, z, sx, sy, sz, c, tex) {
 function makeHouseMap() {
   const WOOD = 0x6b4530, DARK = 0x2a1d15, CAB = 0x4a3324, STONE = 0x6b655c, GREEN = 0x2f4234;
   const WHITE = 0xcfcabb, SHEET = 0x9b968a, BLUE = 0x2b3d58, CLOTH = 0x5a2a2c, BRASS = 0xa0804e, BLACK = 0x141414;
-  const boxes = [
+  const rawBoxes = [
     // Enveloppe : entrée au sud (ouverture centrale)
     ...wallLine('x', -HS, -HS, HS, [], 'plaster'),
     ...wallLine('x', HS, -HS, HS, [], 'plaster'),
@@ -134,7 +135,7 @@ function makeHouseMap() {
     fx(18.5, 0, -1.5, 0.9, 0.5, 0.6, GREEN),
     fx(19.4, 0, -6, 0.6, 2.2, 2.5, CAB),
   ];
-  const decor = [
+  const rawDecor = [
     // Sols : parquet partout, carrelage en cuisine et salle de bain, tapis
     deco(-12.125, 0.005, -10, 15.75, 0.01, 19.5, 0xffffff, 'tiles'),
     deco(16, 0.005, -16, 7.5, 0.01, 7.5, 0xffffff, 'tiles'),
@@ -147,6 +148,18 @@ function makeHouseMap() {
     deco(-19.6, 1.0, 14, 0.05, 0.9, 1.3, 0x111111),
     deco(16, 1.4, -19.85, 0.9, 0.5, 0.05, 0x9aa7b2),
   ];
+  // Élargissement sur X : murs et sols suivent la largeur, meubles et décors gardent leur taille
+  const boxes = rawBoxes.map((b) => {
+    const q = { ...b, p: [b.p[0] * XK, b.p[1], b.p[2]] };
+    if (b.wall) q.s = [b.s[0] * XK, b.s[1], b.s[2]];
+    return q;
+  });
+  const decor = rawDecor.map((d) => {
+    const q = { ...d, p: [d.p[0] * XK, d.p[1], d.p[2]] };
+    if (d.p[1] < 0.1) q.s = [d.s[0] * XK, d.s[1], d.s[2]]; // sols
+    return q;
+  });
+  const sx = (x) => x * XK;
   return {
     id: 'maison',
     name: 'Maison (Celulle9)',
@@ -155,27 +168,29 @@ function makeHouseMap() {
     floorTex: 'hardwood',
     ceilingTex: 'plaster',
     size: HS * 2,
+    sizeX: HS * 2 * XK,
+    sizeZ: HS * 2,
     fog: [40, 120],
     hemi: { color: 0xc8aa9a, ground: 0x5a4a43, intensity: 1.6 },
     sun: 0,
     lampColor: 0xffc090,
     lampIntensity: 42,
     decals: [
-      { x: -19.85, y: 1.4, z: 5, ry: Math.PI / 2, w: 0.9, h: 1.2, seed: 2 },
-      { x: 19.85, y: 1.45, z: 8, ry: -Math.PI / 2, w: 0.95, h: 1.3, seed: 6 },
-      { x: -8, y: 1.35, z: 19.85, ry: Math.PI, w: 0.9, h: 1.1, seed: 10 },
-      { x: 8, y: 1.45, z: -19.85, ry: 0, w: 0.9, h: 1.15, seed: 16 },
+      { x: sx(-19.85), y: 1.4, z: 5, ry: Math.PI / 2, w: 0.9, h: 1.2, seed: 2 },
+      { x: sx(19.85), y: 1.45, z: 8, ry: -Math.PI / 2, w: 0.95, h: 1.3, seed: 6 },
+      { x: sx(-8), y: 1.35, z: 19.85, ry: Math.PI, w: 0.9, h: 1.1, seed: 10 },
+      { x: sx(8), y: 1.45, z: -19.85, ry: 0, w: 0.9, h: 1.15, seed: 16 },
     ],
     ceiling: WH + 0.1,
     boxes,
     decor,
-    lamps: [[-12, 2.8, 10], [-12, 2.8, -10], [0, 2.8, -2], [8, 2.8, -10], [12, 2.8, 10]],
-    spawns: [[-16, 0, 16], [16, 0, -6], [-8, 0, -16], [8, 0, 8]],
+    lamps: [[-12, 2.8, 10], [-12, 2.8, -10], [0, 2.8, -2], [8, 2.8, -10], [12, 2.8, 10]].map(([x, y, z]) => [sx(x), y, z]),
+    spawns: [[-16, 0, 16], [16, 0, -6], [-8, 0, -16], [8, 0, 8]].map(([x, y, z]) => [sx(x), y, z]),
     weapons: [
-      { id: 'maison-1', pos: [-14, 0, 2], weapon: 'smg' },
-      { id: 'maison-2', pos: [6, 0, -10], weapon: 'sniper' },
-      { id: 'maison-3', pos: [16, 0, 13], weapon: 'shotgun' },
-      { id: 'maison-4', pos: [-8, 0, -6], weapon: 'pistol' },
+      { id: 'maison-1', pos: [sx(-14), 0, 2], weapon: 'smg' },
+      { id: 'maison-2', pos: [sx(6), 0, -10], weapon: 'sniper' },
+      { id: 'maison-3', pos: [sx(16), 0, 13], weapon: 'shotgun' },
+      { id: 'maison-4', pos: [sx(-8), 0, -6], weapon: 'pistol' },
       { id: 'maison-5', pos: [0, 0, 0], weapon: 'smg' },
     ],
   };
