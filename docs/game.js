@@ -1,8 +1,8 @@
 // FPS OPPS — client (Three.js). Le serveur est autoritaire pour les manches, les morts et les scores.
 import * as THREE from 'three';
-import { MAPS, WEAPONS } from './shared/maps.js?v=fps2';
+import { MAPS, WEAPONS } from './shared/maps.js?v=fps3';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createGameCore } from './shared/game-core.js?v=fps2';
+import { createGameCore } from './shared/game-core.js?v=fps3';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -40,7 +40,7 @@ const remotes = new Map();
 const spotMeshes = new Map();
 
 const me = {
-  pos: [0, 0, 0], vy: 0, yaw: 0, pitch: 0, hp: 100, alive: true, onGround: false, moving: false,
+  pos: [0, 0, 0], vy: 0, stepDist: 0, yaw: 0, pitch: 0, hp: 100, alive: true, onGround: false, moving: false,
   slots: [null, null], active: 0, reloadSlot: null, reloadEnd: 0, lastShot: 0, wantFire: false, hurt: 0,
 };
 
@@ -704,6 +704,7 @@ function startReload() {
   me.reloadSlot = me.active;
   me.reloadEnd = performance.now() + w.reload * 1000;
   reloadSound();
+  sendMsg({ type: 'reload' });
 }
 function finishReload() {
   const slot = me.slots[me.reloadSlot];
@@ -756,10 +757,47 @@ function audioReady() {
   }
   if (audioCtx?.state === 'suspended') audioCtx.resume();
 }
-function shotSound(weapon) {
+// Audio spatial : l'écouteur suit la caméra, les sons venant d'un adversaire sont atténués et placés
+function listenerUpdate() {
+  if (!audioCtx) return;
+  const L = audioCtx.listener, f = dirOf(me.yaw, me.pitch);
+  const x = me.pos[0], y = me.pos[1] + EYE, z = me.pos[2];
+  if (L.positionX) {
+    L.positionX.value = x; L.positionY.value = y; L.positionZ.value = z;
+    L.forwardX.value = f[0]; L.forwardY.value = f[1]; L.forwardZ.value = f[2];
+    L.upX.value = 0; L.upY.value = 1; L.upZ.value = 0;
+  } else {
+    L.setPosition(x, y, z); L.setOrientation(f[0], f[1], f[2], 0, 1, 0);
+  }
+}
+function spatialOut(pos) {
+  const p = audioCtx.createPanner();
+  p.panningModel = 'HRTF'; p.distanceModel = 'inverse';
+  p.refDistance = 3; p.rolloffFactor = 1.1; p.maxDistance = 80;
+  if (p.positionX) { p.positionX.value = pos[0]; p.positionY.value = pos[1]; p.positionZ.value = pos[2]; }
+  else p.setPosition(pos[0], pos[1], pos[2]);
+  p.connect(audioCtx.destination);
+  return p;
+}
+function footstepSound(pos) {
+  audioReady();
+  if (!audioCtx) return;
+  const out = pos ? spatialOut(pos) : audioCtx.destination;
+  const now = audioCtx.currentTime, len = Math.floor(audioCtx.sampleRate * 0.09);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 4);
+  const src = audioCtx.createBufferSource(), bp = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  src.buffer = buf;
+  bp.type = 'bandpass'; bp.frequency.value = 260 + Math.random() * 200; bp.Q.value = 0.9;
+  g.gain.value = pos ? 0.3 : 0.22;
+  src.connect(bp).connect(g).connect(out);
+  src.start(now);
+}
+function shotSound(weapon, pos = null) {
   audioReady();
   if (!audioCtx) return;
   const now = audioCtx.currentTime;
+  const out = pos ? spatialOut(pos) : audioCtx.destination;
   const settings = { pistol: [150, 0.075], smg: [105, 0.055], shotgun: [72, 0.19], sniper: [58, 0.22] };
   const [freq, duration] = settings[weapon] || settings.pistol;
   const osc = audioCtx.createOscillator();
@@ -774,7 +812,7 @@ function shotSound(weapon) {
   gain.gain.setValueAtTime(0.0001, now);
   gain.gain.exponentialRampToValueAtTime(0.24, now + 0.008);
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-  osc.connect(filter).connect(gain).connect(audioCtx.destination);
+  osc.connect(filter).connect(gain).connect(out);
   osc.start(now);
   osc.stop(now + duration + 0.01);
   // Claquement : bruit blanc court et filtré, ce qui donne le côté « détonation »
@@ -785,20 +823,21 @@ function shotSound(weapon) {
   noise.buffer = buf;
   nf.type = 'bandpass'; nf.frequency.value = weapon === 'sniper' || weapon === 'shotgun' ? 900 : 2200; nf.Q.value = 0.8;
   ng.gain.value = weapon === 'shotgun' || weapon === 'sniper' ? 0.9 : 0.5;
-  noise.connect(nf).connect(ng).connect(audioCtx.destination);
+  noise.connect(nf).connect(ng).connect(out);
   noise.start(now);
 }
-function reloadSound() {
+function reloadSound(pos = null) {
   audioReady();
   if (!audioCtx) return;
   const now = audioCtx.currentTime;
+  const out = pos ? spatialOut(pos) : audioCtx.destination;
   for (const [i, f] of [420, 260].entries()) {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = 'triangle'; o.frequency.value = f;
     g.gain.setValueAtTime(0.0001, now + i * 0.12);
     g.gain.linearRampToValueAtTime(0.08, now + i * 0.12 + 0.015);
     g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.12 + 0.09);
-    o.connect(g).connect(audioCtx.destination); o.start(now + i * 0.12); o.stop(now + i * 0.12 + 0.1);
+    o.connect(g).connect(out); o.start(now + i * 0.12); o.stop(now + i * 0.12 + 0.1);
   }
 }
 const muzzleLight = new THREE.PointLight(0xffb35c, 0, 5);
@@ -878,6 +917,10 @@ function updateLocal(dt, now) {
     me.moving = !!(f || s) && me.onGround;
     const speed = (keys.ShiftLeft || keys.ShiftRight) ? 8.5 : 5.5;
     moveH(me.pos, mx * speed * dt, mz * speed * dt, activeBoxes);
+    if (me.moving) {
+      me.stepDist += speed * dt;
+      if (me.stepDist >= (speed > 6 ? 1.9 : 1.6)) { me.stepDist = 0; footstepSound(null); }
+    }
     if (keys.Space && me.onGround) me.vy = JUMP;
     if (me.reloadSlot !== null && now >= me.reloadEnd) finishReload();
     if (me.wantFire) fire(now);
@@ -902,6 +945,13 @@ function updateRemotes(dt) {
       playAnim(r, moving ? 'Run' : 'Idle');
       r.mixer.update(dt);
     }
+    if (r.last) {
+      const dist = Math.hypot(p.x - r.last.x, p.z - r.last.z);
+      if (dist > dt * 0.8) {
+        r.stepDist = (r.stepDist || 0) + dist;
+        if (r.stepDist >= 1.6) { r.stepDist = 0; footstepSound([p.x, p.y + 0.1, p.z]); }
+      }
+    }
     r.last = { x: p.x, z: p.z };
   }
 }
@@ -909,6 +959,7 @@ function updateRemotes(dt) {
 function updateView(dt) {
   camera.position.set(me.pos[0], me.pos[1] + EYE, me.pos[2]);
   camera.rotation.set(me.pitch, me.yaw, 0);
+  listenerUpdate();
   gunKick = Math.max(0, gunKick - dt * 0.8);
   const t = performance.now() / 1000, bob = me.moving ? 1 : 0;
   gunRoot.position.set(gunX + Math.cos(t * 9) * 0.004 * bob, GUN_POS[1] - gunKick * 0.35 + Math.sin(t * 9) * 0.006 * bob, GUN_POS[2] + gunKick);
@@ -1073,6 +1124,12 @@ function handle(m) {
       // Départ au canon de l'adversaire (épaule droite, légèrement devant)
       const start = [o.x + d[0] * 0.55 - d[2] * 0.22, o.y + 1.4 + d[1] * 0.55, o.z + d[2] * 0.55 + d[0] * 0.22];
       tracer(start, d, m.len, WEAPONS[m.weapon]?.color || 0xffe08a, 110);
+      shotSound(m.weapon, start);
+      break;
+    }
+    case 'reload': {
+      const r = remotes.get(m.from);
+      if (r) reloadSound([r.group.position.x, r.group.position.y + 1.2, r.group.position.z]);
       break;
     }
     case 'pos': {

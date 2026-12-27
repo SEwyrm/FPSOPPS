@@ -250,6 +250,15 @@ function rayBox(origin, dir, box) {
 }
 
 // Tir visible par les adversaires : relayé avec l'origine recalculée par le serveur
+// Le rechargement est relayé aux adversaires pour qu'ils l'entendent
+function handleReload(room, p) {
+  if (room.phase !== 'round' || !p.alive) return;
+  const now = Date.now();
+  if (now - (p.lastReloadRelay || 0) < 400) return;
+  p.lastReloadRelay = now;
+  everyone(room, { type: 'reload', from: p.id }, p.id);
+}
+
 function handleShot(room, p, msg) {
   if (room.phase !== 'round' || !p.alive) return;
   const w = WEAPONS[String(msg.weapon || '')];
@@ -394,6 +403,7 @@ function handleChat(room, p, msg) {
       case 'move': return handleMove(room, p, msg);
       case 'hit': return handleHit(room, p, msg);
       case 'shot': return handleShot(room, p, msg);
+      case 'reload': return handleReload(room, p);
       case 'pickup': return handlePickup(room, p, msg);
       case 'chat': return handleChat(room, p, msg);
     }
