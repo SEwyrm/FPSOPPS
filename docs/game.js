@@ -1201,13 +1201,36 @@ async function hostGame(name) {
   // Le joueur hôte parle au cœur de jeu localement
   const local = { readyState: 1, send: (s) => handle(JSON.parse(s)) };
   link = { isOpen: () => true, send: (s) => hostCore.onMessage(local, s), close() {} };
+  // Attendre que PeerJS ait réellement enregistré l'identifiant avant d'afficher le salon.
+  // Sinon le lien peut être partagé trop tôt et l'invité reçoit "Salon introuvable".
   hostPeer = new Peer(PEER_PREFIX + code);
   hostPeer.on('connection', acceptGuest);
-  hostPeer.on('error', (e) => {
-    if (phase === 'menu' || phase === 'lobby') { $('menuErr').textContent = 'Impossible d’ouvrir le salon (' + e.type + '). Réessaie.'; }
-    if (e.type === 'unavailable-id') { clearSession(); }
+  let settled = false;
+  const failHost = (message) => {
+    if (settled) return;
+    settled = true;
+    $('menuErr').textContent = message;
+    clearSession();
+    try { hostPeer?.destroy(); } catch {}
+    hostPeer = null;
+  };
+  const hostTimeout = setTimeout(() => {
+    failHost('Le serveur de mise en relation ne répond pas. Réessaie dans quelques instants.');
+  }, 15000);
+  hostPeer.on('open', (id) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(hostTimeout);
+    // Le salon et son lien ne deviennent visibles qu'une fois l'ID joignable.
+    sendMsg({ type: 'join', room: code, name });
   });
-  sendMsg({ type: 'join', room: code, name });
+  hostPeer.on('error', (e) => {
+    if (phase === 'menu' || phase === 'lobby') {
+      failHost('Impossible d’ouvrir le salon (' + e.type + '). Réessaie.');
+    } else {
+      console.warn('PeerJS host error:', e);
+    }
+  });
 }
 
 // Un invité s'est connecté : on relaie ses messages au cœur de jeu
